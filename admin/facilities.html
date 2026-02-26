@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Facilities</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2>Facilities</h2>
+      <div></div>
+    </div>
+    <div class="page-body">
+
+      <div class="card">
+        <div class="search-bar">
+          <input type="text" id="search-input" placeholder="Search by facility name or director..." style="max-width: 300px;">
+          <select id="type-filter">
+            <option value="">All Types</option>
+            <option value="senior_daycare">Senior Daycare</option>
+            <option value="medical_center">Medical Center</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="search-btn">Search</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Facilities</h2>
+          <span id="result-count" class="text-muted"></span>
+        </div>
+        <div id="facilities-list">
+          <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+const typeLabels = { senior_daycare: 'Senior Daycare', medical_center: 'Medical Center' };
+
+async function loadFacilities(search = '', type = '') {
+  const list = document.getElementById('facilities-list');
+  list.innerHTML = '<div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>';
+
+  let query = sb.from('facilities').select('id, facility_name, facility_type, director_name, email, phone, created_at, status').order('created_at', { ascending: false });
+  if (type) query = query.eq('facility_type', type);
+  if (search) query = query.or(`facility_name.ilike.%${search}%,director_name.ilike.%${search}%`);
+
+  const { data } = await query;
+  document.getElementById('result-count').textContent = `${data?.length || 0} result${data?.length !== 1 ? 's' : ''}`;
+
+  if (!data || data.length === 0) {
+    list.innerHTML = '<div class="empty-state"><div class="icon">⌂</div><h3>No facilities found</h3></div>';
+    return;
+  }
+
+  list.innerHTML = `
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr><th>Facility</th><th>Type</th><th>Director</th><th>Email</th><th>Received</th><th></th></tr>
+        </thead>
+        <tbody>
+          ${data.map(f => `
+            <tr>
+              <td><strong>${f.facility_name}</strong></td>
+              <td class="text-muted">${typeLabels[f.facility_type] || f.facility_type}</td>
+              <td>${f.director_name}</td>
+              <td class="text-muted">${f.email}</td>
+              <td class="text-muted">${formatDate(f.created_at)}</td>
+              <td><a href="facility-detail.html?id=${f.id}" class="btn btn-outline btn-sm">View</a></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+  await loadFacilities();
+
+  document.getElementById('search-btn').addEventListener('click', () => {
+    loadFacilities(document.getElementById('search-input').value, document.getElementById('type-filter').value);
+  });
+  document.getElementById('search-input').addEventListener('keydown', e => { if(e.key==='Enter') document.getElementById('search-btn').click(); });
+  document.getElementById('type-filter').addEventListener('change', () => document.getElementById('search-btn').click());
+})();
+</script>
+</body>
+</html>

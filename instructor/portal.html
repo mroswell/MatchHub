@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Instructor Portal</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2 id="portal-title">My Portal</h2>
+      <div></div>
+    </div>
+    <div class="page-body" id="portal-body">
+      <div class="page-loading"><span class="loading-spinner dark"></span> Loading your portal...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Availability Modal -->
+<div class="modal-overlay" id="avail-modal">
+  <div class="modal" style="max-width:600px;">
+    <div class="modal-header"><h3>Update Availability</h3><button class="modal-close">×</button></div>
+    <div class="modal-body">
+      <div class="mandatory-notice" id="avail-notice-text">
+        <strong>⚠ Required:</strong> After saving, you MUST call us directly to notify us of your schedule changes.
+      </div>
+      <ul class="dynamic-list" id="edit-avail-list"></ul>
+      <button type="button" class="btn-add-item" id="add-edit-avail-btn">+ Add Time Slot</button>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('avail-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-avail-btn">Save Availability</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Profile Modal -->
+<div class="modal-overlay" id="profile-modal">
+  <div class="modal" style="max-width:600px;">
+    <div class="modal-header"><h3>Edit Profile</h3><button class="modal-close">×</button></div>
+    <div class="modal-body" id="profile-modal-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('profile-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-profile-btn">Save Profile</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+let instructorRecord = null;
+let availabilityRecords = [];
+
+async function loadPortal() {
+  const user = await Auth.getUser();
+  if (!user) return;
+
+  // Get instructor record
+  const { data: instructor } = await sb.from('wellness_instructors').select('*').eq('user_id', user.id).single();
+
+  if (!instructor) {
+    document.getElementById('portal-body').innerHTML = `
+      <div class="card" style="text-align:center; padding:40px;">
+        <h2>No Application Found</h2>
+        <p class="text-muted">We could not find your application. Please contact us for assistance.</p>
+        <a href="apply.html" class="btn btn-primary mt-2">Start Application</a>
+      </div>
+    `;
+    return;
+  }
+
+  instructorRecord = instructor;
+
+  // Load all related data
+  const [
+    { data: services },
+    { data: credentials },
+    { data: availability },
+    { data: contract }
+  ] = await Promise.all([
+    sb.from('instructor_services').select('*').eq('instructor_id', instructor.id),
+    sb.from('instructor_credentials').select('id, credential_type, name, issuing_body, expiry_date').eq('instructor_id', instructor.id),
+    sb.from('instructor_availability').select('*').eq('instructor_id', instructor.id).order('day_of_week'),
+    sb.from('contracts').select('id, status, content, signed_at, created_at').eq('contract_type', 'instructor').eq('party_id', instructor.id).maybeSingle()
+  ]);
+
+  availabilityRecords = availability || [];
+
+  const adminPhone = await Settings.get('admin_phone');
+  const businessName = await Settings.get('business_name');
+  const availNoticeTemplate = await Settings.get('availability_notice_text');
+  const availNotice = (availNoticeTemplate || 'You must also call us at {phone} to notify us directly of any schedule changes.').replace('{phone}', adminPhone);
+
+  // Update notice in modal
+  document.getElementById('avail-notice-text').innerHTML = `<strong>⚠ Required:</strong> ${availNotice}`;
+  document.getElementById('portal-title').textContent = `Welcome, ${instructor.nickname || instructor.legal_name.split(' ')[0]}`;
+
+  const dayOrder = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const availByDay = {};
+  availabilityRecords.forEach(a => {
+    if (!availByDay[a.day_of_week]) availByDay[a.day_of_week] = [];
+    availByDay[a.day_of_week].push(`${a.start_time} – ${a.end_time}`);
+  });
+
+  const statusContent = {
+    pending: `<div class="alert alert-warning">⏳ Your application is under review. We will notify you by email once a decision has been made.</div>`,
+    approved: `<div class="alert alert-success">✓ Your profile is active on the ${businessName} platform.</div>`,
+    rejected: `<div class="alert alert-danger">Your application was not approved at this time. Please contact us if you have questions.</div>`
+  }[instructor.status] || '';
+
+  document.getElementById('portal-body').innerHTML = `
+    ${statusContent}
+
+    <div style="display:grid; grid-template-columns:280px 1fr; gap:20px; align-items:start;">
+
+      <!-- LEFT: Profile summary -->
+      <div>
+        <div class="card">
+          <div style="text-align:center; margin-bottom:16px;">
+            ${instructor.headshot_url
+              ? `<img src="${instructor.headshot_url}" class="headshot-preview" style="margin:0 auto 8px;" alt="${instructor.legal_name}">`
+              : `<div class="headshot-placeholder" style="margin:0 auto 8px;">👤</div>`
+            }
+            <h3>${instructor.legal_name}</h3>
+            ${instructor.nickname ? `<p class="text-muted" style="margin:2px 0 0;">"${instructor.nickname}"</p>` : ''}
+          </div>
+          <div style="font-size:0.875rem; display:flex; flex-direction:column; gap:6px; margin-bottom:16px;">
+            <div><strong>Email:</strong> ${instructor.email}</div>
+            <div><strong>Phone:</strong> ${instructor.phone || '—'}</div>
+            <div><strong>Business:</strong> ${instructor.business_name || '—'}</div>
+            <div><strong>Experience:</strong> ${instructor.years_experience ? instructor.years_experience + ' years' : '—'}</div>
+            <div><strong>Teletraining:</strong> ${instructor.teletraining ? '✓ Available' : 'In-person only'}</div>
+            <div><strong>Drive limit:</strong> ${instructor.drive_minutes ? instructor.drive_minutes + ' min' : '—'}</div>
+          </div>
+          <button class="btn btn-outline btn-sm w-full" onclick="openEditProfile()">Edit Profile</button>
+        </div>
+
+        <!-- Credentials -->
+        <div class="card">
+          <h3 style="margin-bottom:12px;">Credential Status</h3>
+          ${(credentials || []).length === 0
+            ? '<p class="text-muted" style="font-size:0.875rem;">No credentials on file yet.</p>'
+            : (credentials || []).map(c => `
+              <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--gray-bg);">
+                <div>
+                  <div style="font-size:0.875rem; font-weight:600;">${c.name}</div>
+                  <div style="font-size:0.75rem; color:var(--gray-light);">${c.credential_type}${c.issuing_body ? ' · ' + c.issuing_body : ''}</div>
+                </div>
+                ${credentialBadge(c.expiry_date)}
+              </div>
+            `).join('')
+          }
+          <div class="alert alert-info mt-2" style="font-size:0.8rem;">
+            🔒 Your insurance certificate is held securely by our team. Only administrators can access it.
+          </div>
+          <p style="font-size:0.8rem; color:var(--gray-light); margin-top:8px;">
+            To update a credential, contact us at <strong>${adminPhone}</strong>.
+          </p>
+        </div>
+      </div>
+
+      <!-- RIGHT: Tabs -->
+      <div class="card">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="availability">Availability</button>
+          <button class="tab-btn" data-tab="services">Services</button>
+          <button class="tab-btn" data-tab="contract">Contract</button>
+        </div>
+
+        <!-- Availability -->
+        <div class="tab-panel active" data-tab="availability">
+          <div class="mandatory-notice">
+            <strong>⚠ Important</strong>
+            <p style="margin:4px 0 0;">${availNotice}</p>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin: 16px 0 12px;">
+            <h3 style="margin:0;">Weekly Schedule</h3>
+            <button class="btn btn-primary btn-sm" onclick="openEditAvailability()">Update Schedule</button>
+          </div>
+          ${dayOrder.filter(d => availByDay[d]).length === 0
+            ? `<div class="empty-state"><p>No availability set yet.<br>Click "Update Schedule" to add your available times.</p></div>`
+            : `<div style="display:flex; flex-direction:column; gap:8px;">
+                ${dayOrder.filter(d => availByDay[d]).map(d => `
+                  <div style="display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--gray-bg); border-radius:6px;">
+                    <strong style="width:110px; font-size:0.875rem; color:var(--brand-dark);">${d}</strong>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                      ${availByDay[d].map(t => `<span class="availability-slot">${t}</span>`).join('')}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>`
+          }
+        </div>
+
+        <!-- Services -->
+        <div class="tab-panel" data-tab="services">
+          <h3 style="margin-bottom:12px;">Services I Offer</h3>
+          ${(services || []).length === 0
+            ? '<p class="text-muted">No services listed.</p>'
+            : `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px;">
+                ${(services || []).map(s => `<span class="badge badge-approved">${s.service_name}</span>`).join('')}
+              </div>`
+          }
+          ${instructor.teletraining
+            ? `<div class="alert alert-success" style="font-size:0.875rem;">✓ Teletraining / Virtual sessions available</div>`
+            : ''
+          }
+          ${instructor.space_requirements
+            ? `<div class="mt-2">
+                <strong style="font-size:0.875rem;">Space Requirements at Facility:</strong>
+                <p style="font-size:0.875rem; margin-top:6px;">${instructor.space_requirements}</p>
+              </div>`
+            : ''
+          }
+        </div>
+
+        <!-- Contract -->
+        <div class="tab-panel" data-tab="contract">
+          ${!contract
+            ? `<div class="empty-state">
+                <div class="icon">✎</div>
+                <h3>No Contract Yet</h3>
+                <p>Your contract will appear here once it has been prepared by our team. Contact us at ${adminPhone} if you have questions.</p>
+              </div>`
+            : contract.status === 'signed'
+              ? `<div class="alert alert-success">✓ Contract signed on ${formatDate(contract.signed_at)}</div>
+                 <p class="text-muted" style="font-size:0.875rem; margin-bottom:12px;">Your signed agreement is shown below. This document is permanently locked.</p>
+                 <div class="contract-preview">${contract.content}</div>`
+              : `<div class="alert alert-warning">Your contract is awaiting signature. Please contact us at <strong>${adminPhone}</strong> to complete the signing process.</div>
+                 <p class="text-muted" style="font-size:0.875rem; margin-bottom:12px;">Preview:</p>
+                 <div class="contract-preview">${contract.content}</div>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+
+  initTabs();
+  document.getElementById('add-edit-avail-btn').addEventListener('click', addEditAvailRow);
+  document.getElementById('save-avail-btn').addEventListener('click', saveAvailability);
+  document.getElementById('save-profile-btn').addEventListener('click', saveProfile);
+
+  // Pre-populate availability modal with existing slots
+  availabilityRecords.forEach(a => addEditAvailRow(a));
+}
+
+// ── AVAILABILITY ──────────────────────────────────────────────
+function addEditAvailRow(data = {}) {
+  const list = document.getElementById('edit-avail-list');
+  const li = document.createElement('li');
+  li.className = 'dynamic-list-item';
+  li.innerHTML = `
+    <select name="avail-day" style="width:130px; flex-shrink:0;">
+      <option value="">Day...</option>
+      ${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map(d =>
+        `<option value="${d}" ${d === data.day_of_week ? 'selected' : ''}>${d}</option>`
+      ).join('')}
+    </select>
+    <input type="time" name="avail-start" value="${data.start_time || ''}" style="width:110px; flex-shrink:0;">
+    <span style="color:var(--gray-mid); flex-shrink:0;">to</span>
+    <input type="time" name="avail-end" value="${data.end_time || ''}" style="width:110px; flex-shrink:0;">
+  `;
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'btn-remove-item';
+  removeBtn.innerHTML = '×';
+  removeBtn.onclick = () => li.remove();
+  li.appendChild(removeBtn);
+  list.appendChild(li);
+}
+
+function openEditAvailability() {
+  document.getElementById('edit-avail-list').innerHTML = '';
+  if (availabilityRecords.length > 0) {
+    availabilityRecords.forEach(a => addEditAvailRow(a));
+  } else {
+    addEditAvailRow();
+  }
+  Modal.open('avail-modal');
+}
+
+async function saveAvailability() {
+  const btn = document.getElementById('save-avail-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner"></span> Saving...';
+
+  // Delete all existing availability for this instructor
+  await sb.from('instructor_availability').delete().eq('instructor_id', instructorRecord.id);
+
+  // Insert new slots
+  const rows = [];
+  document.querySelectorAll('#edit-avail-list li').forEach(li => {
+    const day = li.querySelector('[name="avail-day"]')?.value;
+    const start = li.querySelector('[name="avail-start"]')?.value;
+    const end = li.querySelector('[name="avail-end"]')?.value;
+    if (day && start && end) {
+      rows.push({ instructor_id: instructorRecord.id, day_of_week: day, start_time: start, end_time: end });
+    }
+  });
+
+  if (rows.length > 0) {
+    await sb.from('instructor_availability').insert(rows);
+  }
+
+  // Notify admin by email
+  const adminEmail = await Settings.get('admin_email');
+  const adminPhone = await Settings.get('admin_phone');
+  if (adminEmail) {
+    await Email.send('availability_updated_admin', adminEmail, {
+      instructor_name: instructorRecord.legal_name,
+      admin_phone: adminPhone,
+      admin_url: `${SITE_URL}/admin/instructor-detail.html?id=${instructorRecord.id}`
+    });
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Save Availability';
+  Modal.close('avail-modal');
+  Toast.success('Availability saved. Remember to call us to confirm the change!');
+
+  // Reload
+  setTimeout(() => location.reload(), 1500);
+}
+
+// ── PROFILE EDIT ──────────────────────────────────────────────
+function openEditProfile() {
+  const i = instructorRecord;
+  document.getElementById('profile-modal-body').innerHTML = `
+    <div class="form-row">
+      <div class="form-group">
+        <label>Nickname / Preferred Name</label>
+        <input type="text" id="edit-nickname" value="${i.nickname || ''}" placeholder="What do you like to be called?">
+      </div>
+      <div class="form-group">
+        <label>Phone</label>
+        <input type="tel" id="edit-phone" value="${i.phone || ''}">
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Bio</label>
+      <textarea id="edit-bio" rows="5">${i.bio || ''}</textarea>
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Drive Limit (minutes)</label>
+        <input type="number" id="edit-drive" value="${i.drive_minutes || ''}" min="5" max="120">
+      </div>
+      <div class="form-group">
+        <label>Teletraining</label>
+        <select id="edit-teletraining">
+          <option value="true" ${i.teletraining ? 'selected' : ''}>Yes, available</option>
+          <option value="false" ${!i.teletraining ? 'selected' : ''}>In-person only</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Space Requirements at Facility</label>
+      <textarea id="edit-space" rows="2">${i.space_requirements || ''}</textarea>
+    </div>
+    <div class="form-group">
+      <label>Update Headshot</label>
+      <input type="file" id="edit-headshot-file" accept="image/jpeg,image/png" style="font-size:0.875rem;">
+    </div>
+  `;
+  Modal.open('profile-modal');
+}
+
+async function saveProfile() {
+  const btn = document.getElementById('save-profile-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner"></span> Saving...';
+
+  let headshotUrl = instructorRecord.headshot_url;
+
+  const headshotFile = document.getElementById('edit-headshot-file')?.files?.[0];
+  if (headshotFile) {
+    const path = `headshots/${Date.now()}-${headshotFile.name}`;
+    const { data: uploadData } = await sb.storage.from('headshots').upload(path, headshotFile, { upsert: true });
+    if (uploadData) {
+      const { data: urlData } = sb.storage.from('headshots').getPublicUrl(path);
+      headshotUrl = urlData?.publicUrl;
+    }
+  }
+
+  const { error } = await sb.from('wellness_instructors').update({
+    nickname: document.getElementById('edit-nickname').value.trim() || null,
+    phone: document.getElementById('edit-phone').value.trim(),
+    bio: document.getElementById('edit-bio').value.trim(),
+    drive_minutes: parseInt(document.getElementById('edit-drive').value) || null,
+    teletraining: document.getElementById('edit-teletraining').value === 'true',
+    space_requirements: document.getElementById('edit-space').value.trim() || null,
+    headshot_url: headshotUrl
+  }).eq('id', instructorRecord.id);
+
+  btn.disabled = false;
+  btn.textContent = 'Save Profile';
+
+  if (error) { Toast.error('Failed to save profile.'); return; }
+
+  Toast.success('Profile updated.');
+  Modal.close('profile-modal');
+  setTimeout(() => location.reload(), 1000);
+}
+
+(async () => {
+  await Auth.requireAuth(['instructor']);
+  await Sidebar.render('instructor');
+  await loadPortal();
+})();
+</script>
+</body>
+</html>

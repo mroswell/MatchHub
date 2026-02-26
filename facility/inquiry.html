@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Facility Inquiry</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="auth-page" style="align-items: flex-start; padding: 30px 20px;">
+  <div style="width: 100%; max-width: 640px; margin: 0 auto;">
+
+    <div style="text-align:center; margin-bottom: 24px;">
+      <h1 id="app-title" style="color:white; font-size:2rem;">More Life</h1>
+      <p style="color:rgba(255,255,255,0.7);">Facility Inquiry Form</p>
+    </div>
+
+    <div class="card" id="form-card">
+      <p style="margin-bottom:20px; color:var(--gray-mid);">
+        Tell us about your facility and the wellness services you're looking for. Our team will review your inquiry and reach out to connect you with the right Wellness Instructor.
+      </p>
+
+      <div id="alert-area"></div>
+
+      <h3>Facility Information</h3>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="facility-name">Facility Name <span class="required">*</span></label>
+          <input type="text" id="facility-name" required placeholder="Sunshine Senior Daycare">
+        </div>
+        <div class="form-group">
+          <label for="facility-type">Facility Type <span class="required">*</span></label>
+          <select id="facility-type" required>
+            <option value="">Select type...</option>
+            <option value="senior_daycare">Senior Daycare Center</option>
+            <option value="medical_center">Medical Center / Clinic</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="director-name">Director / Contact Name <span class="required">*</span></label>
+          <input type="text" id="director-name" required placeholder="Jane Smith">
+        </div>
+        <div class="form-group">
+          <label for="facility-phone">Phone Number <span class="required">*</span></label>
+          <input type="tel" id="facility-phone" required placeholder="(305) 555-0123">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="facility-email">Email Address <span class="required">*</span></label>
+          <input type="email" id="facility-email" required placeholder="director@facility.com">
+        </div>
+        <div class="form-group">
+          <label for="facility-address">Facility Address <span class="required">*</span></label>
+          <input type="text" id="facility-address" required placeholder="123 Main St, Miami, FL">
+        </div>
+      </div>
+
+      <hr style="margin:20px 0; border:none; border-top:1px solid var(--gray-border);">
+      <h3>Wellness Needs</h3>
+
+      <div class="form-group">
+        <label>Services You're Interested In <span class="required">*</span></label>
+        <div class="hint mb-1">Select all that apply</div>
+        <div class="checkbox-group" id="services-checkboxes">
+          <div class="page-loading" style="min-height:60px; grid-column:1/-1;">
+            <span class="loading-spinner dark"></span> Loading...
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="preferred-schedule">Preferred Schedule</label>
+        <input type="text" id="preferred-schedule" placeholder="e.g., Tuesdays and Thursdays, 10am–11am, twice per week">
+      </div>
+
+      <div class="form-group">
+        <label for="medical-considerations">Participant Considerations</label>
+        <textarea id="medical-considerations" rows="3" placeholder="Please describe any mobility limitations, health considerations, or other relevant details about your participants..."></textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="budget-range">Monthly Budget Range</label>
+        <input type="text" id="budget-range" placeholder="e.g., $200–$400/month">
+        <div class="hint">This is used internally by our team to find the best match. It will not be shared with Wellness Instructors.</div>
+      </div>
+
+      <button class="btn btn-primary btn-lg mt-2" id="submit-btn">Submit Inquiry</button>
+
+      <p style="font-size:0.8rem; color:var(--gray-light); margin-top:12px; text-align:center;">
+        By submitting this form, you agree to be contacted by our team regarding wellness services.
+      </p>
+    </div>
+
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script>
+(async () => {
+  const name = await Settings.get('business_name');
+  if (name) {
+    document.getElementById('app-title').textContent = name;
+    document.title = `${name} — Facility Inquiry`;
+  }
+
+  // Load service categories dynamically
+  const { data: cats } = await sb
+    .from('service_categories')
+    .select('name')
+    .eq('active', true)
+    .order('sort_order', { ascending: true });
+
+  const container = document.getElementById('services-checkboxes');
+  if (cats && cats.length > 0) {
+    container.innerHTML = cats.map(cat => `
+      <label class="checkbox-item">
+        <input type="checkbox" name="service" value="${cat.name}"> ${cat.name}
+      </label>
+    `).join('');
+  } else {
+    container.innerHTML = '<p class="text-muted" style="font-size:0.875rem; grid-column:1/-1;">Could not load service categories. Please refresh the page.</p>';
+  }
+
+  document.getElementById('submit-btn').addEventListener('click', submitInquiry);
+})();
+
+async function submitInquiry() {
+  const alertArea = document.getElementById('alert-area');
+  alertArea.innerHTML = '';
+
+  const facilityName = document.getElementById('facility-name').value.trim();
+  const facilityType = document.getElementById('facility-type').value;
+  const directorName = document.getElementById('director-name').value.trim();
+  const phone = document.getElementById('facility-phone').value.trim();
+  const email = document.getElementById('facility-email').value.trim();
+  const address = document.getElementById('facility-address').value.trim();
+
+  if (!facilityName || !facilityType || !directorName || !phone || !email || !address) {
+    alertArea.innerHTML = '<div class="alert alert-danger">Please fill in all required fields.</div>';
+    return;
+  }
+
+  const services = Array.from(document.querySelectorAll('input[name="service"]:checked')).map(c => c.value);
+  if (services.length === 0) {
+    alertArea.innerHTML = '<div class="alert alert-danger">Please select at least one service.</div>';
+    return;
+  }
+
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner"></span> Submitting...';
+
+  const { data: facility, error } = await sb.from('facilities').insert({
+    facility_name: facilityName,
+    facility_type: facilityType,
+    director_name: directorName,
+    phone,
+    email,
+    address,
+    services_desired: services.join(', '),
+    preferred_schedule: document.getElementById('preferred-schedule').value.trim() || null,
+    medical_considerations: document.getElementById('medical-considerations').value.trim() || null,
+    budget_range: document.getElementById('budget-range').value.trim() || null,
+    status: 'active'
+  }).select().single();
+
+  if (error) {
+    alertArea.innerHTML = `<div class="alert alert-danger">Submission failed: ${error.message}</div>`;
+    btn.disabled = false;
+    btn.textContent = 'Submit Inquiry';
+    return;
+  }
+
+  // Notify admin
+  const adminEmail = await Settings.get('admin_email');
+  const businessName = await Settings.get('business_name');
+  const typeLabels = { senior_daycare: 'Senior Daycare', medical_center: 'Medical Center / Clinic' };
+
+  if (adminEmail) {
+    await Email.send('new_facility_inquiry_admin', adminEmail, {
+      facility_name: facilityName,
+      facility_type: typeLabels[facilityType] || facilityType,
+      director_name: directorName,
+      services_desired: services.join(', '),
+      admin_url: `${SITE_URL}/admin/facility-detail.html?id=${facility.id}`
+    });
+  }
+
+  document.getElementById('form-card').innerHTML = `
+    <div style="text-align:center; padding: 32px 16px;">
+      <div style="font-size:3rem; margin-bottom:16px;">✓</div>
+      <h2 style="color: var(--green);">Inquiry Submitted!</h2>
+      <p>Thank you for reaching out to ${businessName || 'More Life'}. Our team has received your inquiry and will contact you shortly to discuss the right Wellness Instructor for your facility.</p>
+      <p class="text-muted" style="font-size:0.875rem; margin-top:8px;">A confirmation will be sent to <strong>${email}</strong>.</p>
+    </div>
+  `;
+}
+</script>
+</body>
+</html>

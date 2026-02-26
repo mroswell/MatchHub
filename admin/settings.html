@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Settings</title>
+  <link rel="stylesheet" href="../css/main.css">
+  <style>
+    .category-list { list-style: none; margin: 0; padding: 0; }
+
+    .category-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--gray-border);
+      border-radius: 6px;
+      margin-bottom: 6px;
+      background: white;
+      transition: background 0.15s, opacity 0.2s;
+    }
+
+    .category-item.inactive { opacity: 0.45; background: var(--gray-bg); }
+    .category-item.drag-over { border-color: var(--brand-light); background: #EBF5FB; }
+
+    .drag-handle {
+      cursor: grab;
+      color: var(--gray-light);
+      font-size: 1.1rem;
+      flex-shrink: 0;
+      user-select: none;
+      padding: 0 4px;
+    }
+    .drag-handle:active { cursor: grabbing; }
+
+    .category-name-input {
+      flex: 1;
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      font-size: 0.9rem;
+      color: var(--gray-dark);
+      padding: 2px 0;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .category-name-input:focus { border-bottom-color: var(--brand-light); }
+    .category-name-input.inactive-text { text-decoration: line-through; color: var(--gray-light); }
+
+    .toggle-active-btn {
+      background: none;
+      border: 1px solid var(--gray-border);
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.75rem;
+      padding: 3px 10px;
+      color: var(--gray-mid);
+      flex-shrink: 0;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .toggle-active-btn.is-active { color: var(--green); border-color: var(--green); }
+    .toggle-active-btn.is-inactive { color: var(--gray-light); }
+
+    .delete-category-btn {
+      background: none;
+      border: none;
+      color: var(--gray-light);
+      cursor: pointer;
+      font-size: 1.2rem;
+      padding: 0 6px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      line-height: 1;
+      transition: color 0.15s, background 0.15s;
+    }
+    .delete-category-btn:hover { color: var(--red); background: var(--red-light); }
+
+    .new-category-input {
+      flex: 1;
+      padding: 8px 12px;
+      border: 1px dashed var(--gray-border);
+      border-radius: 6px;
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    .new-category-input:focus { outline: none; border-color: var(--brand-light); border-style: solid; }
+  </style>
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2>Site Settings</h2>
+      <button class="btn btn-primary" id="save-all-btn">Save All Settings</button>
+    </div>
+
+    <div class="page-body">
+      <div id="save-success" class="alert alert-success hidden">Settings saved successfully.</div>
+
+      <!-- ── BUSINESS IDENTITY ─────────────────────────────── -->
+      <div class="card">
+        <div class="card-header"><h2>Business Identity</h2></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-business_name">Business Name <span class="required">*</span></label>
+            <input type="text" id="s-business_name" name="business_name" placeholder="More Life">
+            <div class="hint">Appears on all pages, emails, and contracts.</div>
+          </div>
+          <div class="form-group">
+            <label for="s-business_entity_type">Business Entity Type</label>
+            <input type="text" id="s-business_entity_type" name="business_entity_type" placeholder="LLC, Corporation, etc.">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="s-business_address">Business Address</label>
+          <input type="text" id="s-business_address" name="business_address" placeholder="123 Main St, Miami, FL 33101">
+        </div>
+        <div class="form-group">
+          <label>Logo</label>
+          <div style="display:flex; align-items:center; gap:16px;">
+            <div id="logo-preview-wrap">
+              <div style="width:48px;height:48px;background:var(--gray-bg);border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--gray-light);">🖼</div>
+            </div>
+            <input type="file" id="logo-upload" accept="image/*" style="font-size:0.875rem;">
+          </div>
+        </div>
+      </div>
+
+      <!-- ── CONTACT ───────────────────────────────────────── -->
+      <div class="card">
+        <div class="card-header"><h2>Contact Information</h2></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-admin_phone">Admin Phone <span class="required">*</span></label>
+            <input type="tel" id="s-admin_phone" name="admin_phone" placeholder="1-786-346-6722">
+            <div class="hint">Appears in instructor availability notices, contracts, and portals.</div>
+          </div>
+          <div class="form-group">
+            <label for="s-admin_email">Admin Email <span class="required">*</span></label>
+            <input type="email" id="s-admin_email" name="admin_email" placeholder="admin@morelife.com">
+            <div class="hint">All system notification emails are sent here.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── SERVICE CATEGORIES ────────────────────────────── -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Service Categories</h2>
+          <span id="cat-saved-badge" class="badge badge-approved hidden">Saved ✓</span>
+        </div>
+        <p style="font-size:0.875rem; color:var(--gray-mid); margin-bottom:4px;">
+          These categories appear as checkboxes on the Wellness Instructor application and Facility inquiry form.
+        </p>
+        <div style="display:flex; gap:20px; font-size:0.78rem; color:var(--gray-light); margin-bottom:12px;">
+          <span>⠿ Drag to reorder</span>
+          <span>Click name to rename inline</span>
+          <span>Toggle to show/hide on forms</span>
+        </div>
+
+        <div id="cat-loading" class="page-loading" style="min-height:80px;">
+          <span class="loading-spinner dark"></span> Loading...
+        </div>
+
+        <ul class="category-list" id="category-list" style="display:none;"></ul>
+
+        <div style="display:none; margin-top:10px;" id="cat-add-row">
+          <div style="display:flex; gap:8px;">
+            <input type="text" class="new-category-input" id="new-cat-input"
+              placeholder="New category name (e.g., Neurosize)..." maxlength="80">
+            <button class="btn btn-outline btn-sm" id="add-cat-btn">+ Add</button>
+          </div>
+        </div>
+
+        <div style="display:none; margin-top:14px; display:flex; align-items:center; gap:12px;" id="cat-save-row">
+          <button class="btn btn-primary btn-sm" id="save-cats-btn">Save Category Changes</button>
+          <span style="font-size:0.8rem; color:var(--orange);" id="cat-unsaved-msg"></span>
+        </div>
+      </div>
+
+      <!-- ── CONTRACT DEFAULTS ─────────────────────────────── -->
+      <div class="card">
+        <div class="card-header"><h2>Contract Defaults</h2></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-contract_signatory_name">Signatory Name</label>
+            <input type="text" id="s-contract_signatory_name" name="contract_signatory_name" placeholder="Full legal name">
+          </div>
+          <div class="form-group">
+            <label for="s-contract_signatory_title">Signatory Title</label>
+            <input type="text" id="s-contract_signatory_title" name="contract_signatory_title" placeholder="Owner, Director, etc.">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-governing_state">Governing State</label>
+            <input type="text" id="s-governing_state" name="governing_state" placeholder="Florida">
+          </div>
+          <div class="form-group">
+            <label for="s-default_notice_days">Default Termination Notice (days)</label>
+            <input type="number" id="s-default_notice_days" name="default_notice_days" placeholder="30">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="s-credit_refund_policy">
+            Credit / Refund Policy Language
+            <span class="badge badge-approved" style="margin-left:6px; font-size:0.7rem;">Static — same for all facilities</span>
+          </label>
+          <textarea id="s-credit_refund_policy" name="credit_refund_policy" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="s-cancellation_policy">
+            Cancellation Policy Language
+            <span class="badge badge-approved" style="margin-left:6px; font-size:0.7rem;">Static — same for all instructors</span>
+          </label>
+          <textarea id="s-cancellation_policy" name="cancellation_policy" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="s-docusign_api_key">DocuSign API Key</label>
+          <input type="password" id="s-docusign_api_key" name="docusign_api_key" placeholder="••••••••">
+          <div class="hint">Stored securely. Used for sending contracts via DocuSign (integration coming soon).</div>
+        </div>
+      </div>
+
+      <!-- ── NOTIFICATION SETTINGS ─────────────────────────── -->
+      <div class="card">
+        <div class="card-header"><h2>Notification Settings</h2></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-expiry_warning_days_first">First Credential Expiry Warning (days before)</label>
+            <input type="number" id="s-expiry_warning_days_first" name="expiry_warning_days_first" min="1" max="365">
+            <div class="hint">Default: 30 days</div>
+          </div>
+          <div class="form-group">
+            <label for="s-expiry_warning_days_second">Second Credential Expiry Warning (days before)</label>
+            <input type="number" id="s-expiry_warning_days_second" name="expiry_warning_days_second" min="1" max="365">
+            <div class="hint">Default: 7 days (1 week)</div>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-session_reminder_hours">Session Reminder (hours before)</label>
+            <input type="number" id="s-session_reminder_hours" name="session_reminder_hours" min="1" max="168">
+            <div class="hint">Default: 24 hours</div>
+          </div>
+          <div class="form-group">
+            <label for="s-payment_reminder_days">Facility Payment Reminder (days before due)</label>
+            <input type="number" id="s-payment_reminder_days" name="payment_reminder_days" min="1" max="30">
+            <div class="hint">Default: 5 days</div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="s-fall_risk_reminder_months">Fall Risk Assessment Reminder (every N months)</label>
+          <input type="number" id="s-fall_risk_reminder_months" name="fall_risk_reminder_months" min="1" max="24">
+          <div class="hint">Default: 6 months (bi-annual)</div>
+        </div>
+        <div class="form-group">
+          <label for="s-availability_notice_text">Availability Update Notice Text</label>
+          <textarea id="s-availability_notice_text" name="availability_notice_text" rows="2"></textarea>
+          <div class="hint">Use <code style="background:var(--gray-bg); padding:1px 5px; border-radius:3px;">{phone}</code> to insert the admin phone number dynamically.</div>
+        </div>
+      </div>
+
+      <!-- ── FINANCIAL SETTINGS ────────────────────────────── -->
+      <div class="card">
+        <div class="card-header"><h2>Financial Settings</h2></div>
+        <div class="alert alert-warning" style="font-size:0.875rem; margin-bottom:16px;">
+          ⚠ ACH payment processor integration is not yet built. These fields will be active when that integration is complete.
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="s-instructor_pay_cycle">Instructor Pay Cycle</label>
+            <select id="s-instructor_pay_cycle" name="instructor_pay_cycle">
+              <option value="biweekly">Biweekly (default)</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="s-payment_processor">Payment Processor</label>
+            <select id="s-payment_processor" name="payment_processor">
+              <option value="">Not yet selected</option>
+              <option value="stripe">Stripe ACH</option>
+              <option value="dwolla">Dwolla</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="s-payment_processor_key">Payment Processor API Key</label>
+          <input type="password" id="s-payment_processor_key" name="payment_processor_key" placeholder="••••••••">
+        </div>
+      </div>
+
+    </div><!-- /page-body -->
+  </div><!-- /main-content -->
+</div><!-- /app-layout -->
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+// ════════════════════════════════════════════════════════════
+// SETTINGS — load and save
+// ════════════════════════════════════════════════════════════
+
+async function loadSettings() {
+  const s = await Settings.getAll();
+  Object.entries(s).forEach(([key, val]) => {
+    const el = document.getElementById(`s-${key}`);
+    if (el) el.value = val || '';
+  });
+  if (s.logo_url) {
+    document.getElementById('logo-preview-wrap').innerHTML =
+      `<img src="${s.logo_url}" style="height:48px;border-radius:6px;max-width:120px;object-fit:contain;">`;
+  }
+}
+
+async function saveSettings() {
+  const btn = document.getElementById('save-all-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner"></span> Saving...';
+
+  const updates = [];
+  document.querySelectorAll('[id^="s-"]').forEach(el => {
+    const key = el.id.replace(/^s-/, '');
+    // Don't overwrite password fields if left blank
+    if ((el.type === 'password' || el.name === 'docusign_api_key' || el.name === 'payment_processor_key') && !el.value) return;
+    updates.push(Settings.set(key, el.value));
+  });
+
+  const logoFile = document.getElementById('logo-upload')?.files?.[0];
+  if (logoFile) {
+    const path = `logos/${Date.now()}-${logoFile.name}`;
+    const { data } = await sb.storage.from('headshots').upload(path, logoFile, { upsert: true });
+    if (data) {
+      const { data: urlData } = sb.storage.from('headshots').getPublicUrl(path);
+      updates.push(Settings.set('logo_url', urlData.publicUrl));
+    }
+  }
+
+  await Promise.all(updates);
+
+  btn.disabled = false;
+  btn.textContent = 'Save All Settings';
+
+  const banner = document.getElementById('save-success');
+  banner.classList.remove('hidden');
+  setTimeout(() => banner.classList.add('hidden'), 3000);
+
+  await Sidebar.render('admin');
+}
+
+// ════════════════════════════════════════════════════════════
+// SERVICE CATEGORIES
+// ════════════════════════════════════════════════════════════
+
+let categories = [];
+let dragSrcIndex = null;
+let hasUnsaved = false;
+
+async function loadCategories() {
+  // Admin sees all categories including inactive
+  const { data, error } = await sb
+    .from('service_categories')
+    .select('*')
+    .order('sort_order', { ascending: true });
+
+  document.getElementById('cat-loading').style.display = 'none';
+  document.getElementById('category-list').style.display = '';
+  document.getElementById('cat-add-row').style.display = '';
+  document.getElementById('cat-save-row').style.display = 'flex';
+
+  if (error) { Toast.error('Could not load categories.'); return; }
+
+  categories = data || [];
+  renderCategories();
+}
+
+function renderCategories() {
+  const list = document.getElementById('category-list');
+  list.innerHTML = '';
+
+  categories.forEach((cat, i) => {
+    const li = document.createElement('li');
+    li.className = `category-item${cat.active ? '' : ' inactive'}`;
+    li.draggable = true;
+
+    // drag handle
+    const handle = document.createElement('span');
+    handle.className = 'drag-handle';
+    handle.title = 'Drag to reorder';
+    handle.textContent = '⠿';
+
+    // name input
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = `category-name-input${cat.active ? '' : ' inactive-text'}`;
+    nameInput.value = cat.name;
+    nameInput.maxLength = 80;
+    nameInput.setAttribute('aria-label', 'Category name');
+    nameInput.addEventListener('input', (e) => {
+      categories[i].name = e.target.value;
+      markUnsaved();
+    });
+
+    // toggle button
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `toggle-active-btn ${cat.active ? 'is-active' : 'is-inactive'}`;
+    toggleBtn.textContent = cat.active ? '✓ Active' : '○ Hidden';
+    toggleBtn.title = cat.active ? 'Click to hide from forms' : 'Click to show on forms';
+    toggleBtn.addEventListener('click', () => {
+      categories[i].active = !categories[i].active;
+      markUnsaved();
+      renderCategories();
+    });
+
+    // delete button
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'delete-category-btn';
+    deleteBtn.innerHTML = '×';
+    deleteBtn.title = 'Delete';
+    deleteBtn.addEventListener('click', async () => {
+      if (cat.id) {
+        const ok = await Modal.confirm(
+          `Delete "${cat.name}"? Instructors who already have this service will keep it, but it won't appear on new forms.`
+        );
+        if (!ok) return;
+      }
+      categories.splice(i, 1);
+      markUnsaved();
+      renderCategories();
+    });
+
+    // drag events
+    li.addEventListener('dragstart', (e) => {
+      dragSrcIndex = i;
+      e.dataTransfer.effectAllowed = 'move';
+      setTimeout(() => li.style.opacity = '0.4', 0);
+    });
+    li.addEventListener('dragend', () => { li.style.opacity = '1'; });
+    li.addEventListener('dragover', (e) => { e.preventDefault(); li.classList.add('drag-over'); });
+    li.addEventListener('dragleave', () => li.classList.remove('drag-over'));
+    li.addEventListener('drop', (e) => {
+      e.preventDefault();
+      li.classList.remove('drag-over');
+      if (dragSrcIndex === null || dragSrcIndex === i) return;
+      const [moved] = categories.splice(dragSrcIndex, 1);
+      categories.splice(i, 0, moved);
+      dragSrcIndex = null;
+      markUnsaved();
+      renderCategories();
+    });
+
+    li.appendChild(handle);
+    li.appendChild(nameInput);
+    li.appendChild(toggleBtn);
+    li.appendChild(deleteBtn);
+    list.appendChild(li);
+  });
+}
+
+function markUnsaved() {
+  hasUnsaved = true;
+  document.getElementById('cat-unsaved-msg').textContent = '● Unsaved changes';
+  document.getElementById('cat-saved-badge').classList.add('hidden');
+}
+
+async function addCategory() {
+  const input = document.getElementById('new-cat-input');
+  const name = input.value.trim();
+  if (!name) { input.focus(); return; }
+  if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+    Toast.warning(`"${name}" already exists in the list.`);
+    return;
+  }
+  categories.push({ id: null, name, active: true, sort_order: categories.length + 1 });
+  input.value = '';
+  markUnsaved();
+  renderCategories();
+  // Scroll new item into view
+  document.getElementById('category-list').lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function saveCategories() {
+  const btn = document.getElementById('save-cats-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner dark"></span> Saving...';
+
+  // Assign fresh sort_order from array position
+  categories.forEach((cat, i) => { cat.sort_order = i + 1; });
+
+  const toUpsert = categories
+    .filter(c => c.name.trim())
+    .map(c => ({
+      ...(c.id ? { id: c.id } : {}),
+      name: c.name.trim(),
+      sort_order: c.sort_order,
+      active: c.active,
+      updated_at: new Date().toISOString()
+    }));
+
+  const { error } = await sb
+    .from('service_categories')
+    .upsert(toUpsert, { onConflict: 'id' });
+
+  if (error) {
+    Toast.error('Save failed: ' + error.message);
+    btn.disabled = false;
+    btn.textContent = 'Save Category Changes';
+    return;
+  }
+
+  // Delete rows removed from the list
+  const keptIds = categories.filter(c => c.id).map(c => c.id);
+  const { data: allRows } = await sb.from('service_categories').select('id');
+  const toDelete = (allRows || []).map(r => r.id).filter(id => !keptIds.includes(id));
+  if (toDelete.length > 0) {
+    await sb.from('service_categories').delete().in('id', toDelete);
+  }
+
+  // Reload to get DB-generated ids for new rows
+  await loadCategories();
+
+  hasUnsaved = false;
+  btn.disabled = false;
+  btn.textContent = 'Save Category Changes';
+  document.getElementById('cat-unsaved-msg').textContent = '';
+  document.getElementById('cat-saved-badge').classList.remove('hidden');
+  setTimeout(() => document.getElementById('cat-saved-badge').classList.add('hidden'), 2500);
+  Toast.success('Categories saved.');
+}
+
+// ════════════════════════════════════════════════════════════
+// INIT
+// ════════════════════════════════════════════════════════════
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+  await Promise.all([loadSettings(), loadCategories()]);
+
+  document.getElementById('save-all-btn').addEventListener('click', saveSettings);
+  document.getElementById('save-cats-btn').addEventListener('click', saveCategories);
+  document.getElementById('add-cat-btn').addEventListener('click', addCategory);
+  document.getElementById('new-cat-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') addCategory();
+  });
+
+  window.addEventListener('beforeunload', e => {
+    if (hasUnsaved) { e.preventDefault(); e.returnValue = ''; }
+  });
+})();
+</script>
+</body>
+</html>

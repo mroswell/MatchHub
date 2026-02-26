@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Facility Portal</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2 id="portal-title">Facility Portal</h2>
+      <div></div>
+    </div>
+    <div class="page-body" id="portal-body">
+      <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+(async () => {
+  await Auth.requireAuth(['facility']);
+  await Sidebar.render('facility');
+
+  const user = await Auth.getUser();
+  const { data: facility } = await sb.from('facilities').select('*').eq('user_id', user.id).single();
+
+  if (!facility) {
+    document.getElementById('portal-body').innerHTML = `
+      <div class="card" style="text-align:center; padding:40px;">
+        <h2>No Inquiry Found</h2>
+        <p class="text-muted">We could not find your facility inquiry. Please contact us for assistance.</p>
+        <a href="inquiry.html" class="btn btn-primary mt-2">Submit an Inquiry</a>
+      </div>
+    `;
+    return;
+  }
+
+  document.getElementById('portal-title').textContent = facility.facility_name;
+
+  // Load matches for this facility
+  const { data: matches } = await sb.from('matches')
+    .select('id, shared_fields, created_at, wellness_instructors(id, legal_name, nickname, headshot_url, bio, teletraining, instructor_services(service_name), instructor_credentials(name, expiry_date, credential_type))')
+    .eq('facility_id', facility.id)
+    .order('created_at', { ascending: false });
+
+  const adminPhone = await Settings.get('admin_phone');
+  const businessName = await Settings.get('business_name');
+  const typeLabels = { senior_daycare: 'Senior Daycare Center', medical_center: 'Medical Center / Clinic' };
+
+  document.getElementById('portal-body').innerHTML = `
+
+    <div class="alert alert-info">
+      <strong>Welcome to ${businessName}.</strong> Our team will personally match you with the right Wellness Instructor based on your needs. Contact us anytime at <strong>${adminPhone}</strong>.
+    </div>
+
+    <!-- Facility Summary -->
+    <div class="card">
+      <div class="card-header"><h2>Your Facility</h2></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; font-size:0.9rem;">
+        <div><strong>Director:</strong><br>${facility.director_name}</div>
+        <div><strong>Type:</strong><br>${typeLabels[facility.facility_type] || facility.facility_type}</div>
+        <div><strong>Phone:</strong><br>${facility.phone}</div>
+        <div><strong>Email:</strong><br>${facility.email}</div>
+        <div style="grid-column:span 2;"><strong>Address:</strong><br>${facility.address || '—'}</div>
+      </div>
+      <hr style="margin:16px 0; border:none; border-top:1px solid var(--gray-border);">
+      <div style="font-size:0.9rem;">
+        <strong>Services Requested:</strong>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+          ${(facility.services_desired || '').split(',').map(s => s.trim()).filter(Boolean).map(s => `<span class="badge badge-approved">${s}</span>`).join('')}
+        </div>
+      </div>
+      ${facility.preferred_schedule ? `
+        <div style="font-size:0.9rem; margin-top:12px;">
+          <strong>Preferred Schedule:</strong><br>${facility.preferred_schedule}
+        </div>` : ''
+      }
+    </div>
+
+    <!-- Matched Instructors -->
+    <div class="card">
+      <div class="card-header">
+        <h2>Your Wellness Instructor${(matches || []).length !== 1 ? 's' : ''}</h2>
+        <span class="text-muted">${(matches || []).length} match${(matches || []).length !== 1 ? 'es' : ''}</span>
+      </div>
+
+      ${!matches || matches.length === 0
+        ? `<div class="empty-state">
+            <div class="icon">⇄</div>
+            <h3>No match yet</h3>
+            <p>Our team is working on finding the right Wellness Instructor for your facility. We'll be in touch soon.</p>
+            <p class="text-muted" style="font-size:0.875rem;">Questions? Call us at ${adminPhone}</p>
+          </div>`
+        : matches.map(m => {
+            const instructor = m.wellness_instructors;
+            const shared = m.shared_fields || {};
+            const services = (instructor?.instructor_services || []).map(s => s.service_name);
+            const hasInsurance = (instructor?.instructor_credentials || []).some(c => c.credential_type === 'insurance');
+            const certs = (instructor?.instructor_credentials || []).filter(c => c.credential_type === 'certification');
+
+            return `
+              <div class="profile-share-card" style="margin-bottom:16px;">
+                <div style="display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap;">
+
+                  ${shared.headshot && instructor?.headshot_url
+                    ? `<img src="${instructor.headshot_url}" style="width:90px; height:90px; border-radius:50%; object-fit:cover; border:3px solid var(--gray-border); flex-shrink:0;">`
+                    : `<div style="width:90px; height:90px; border-radius:50%; background:var(--gray-bg); display:flex; align-items:center; justify-content:center; font-size:2rem; flex-shrink:0; border:3px solid var(--gray-border);">👤</div>`
+                  }
+
+                  <div style="flex:1; min-width:200px;">
+                    ${shared.name ? `<h3 style="margin-bottom:4px;">${instructor?.nickname || instructor?.legal_name || 'Wellness Instructor'}</h3>` : ''}
+
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                      ${hasInsurance ? `<span class="verified-badge">✓ Verified & Insured</span>` : ''}
+                      ${instructor?.teletraining && shared.teletraining ? `<span class="badge badge-sent">Teletraining Available</span>` : ''}
+                    </div>
+
+                    ${shared.bio && instructor?.bio
+                      ? `<p style="font-size:0.9rem; color:var(--gray-mid); margin-bottom:10px;">${instructor.bio}</p>`
+                      : ''
+                    }
+
+                    ${shared.services && services.length > 0
+                      ? `<div style="margin-bottom:10px;">
+                          <strong style="font-size:0.8rem; text-transform:uppercase; color:var(--gray-light); letter-spacing:0.05em;">Services</strong>
+                          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+                            ${services.map(s => `<span class="badge badge-approved">${s}</span>`).join('')}
+                          </div>
+                        </div>`
+                      : ''
+                    }
+
+                    ${shared.certifications && certs.length > 0
+                      ? `<div>
+                          <strong style="font-size:0.8rem; text-transform:uppercase; color:var(--gray-light); letter-spacing:0.05em;">Certifications</strong>
+                          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">
+                            ${certs.map(c => `<span class="badge badge-draft">${c.name}</span>`).join('')}
+                          </div>
+                        </div>`
+                      : ''
+                    }
+                  </div>
+                </div>
+
+                <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--gray-bg); font-size:0.8rem; color:var(--gray-light);">
+                  Matched on ${formatDate(m.created_at)} &nbsp;·&nbsp; To arrange sessions, contact us at <strong>${adminPhone}</strong>
+                </div>
+              </div>
+            `;
+          }).join('')
+      }
+    </div>
+
+  `;
+})();
+</script>
+</body>
+</html>

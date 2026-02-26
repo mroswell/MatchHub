@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Facility Detail</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2 id="page-title">Facility Detail</h2>
+      <div class="btn-group">
+        <button class="btn btn-primary btn-sm" id="contract-btn" style="display:none;">Create Contract</button>
+      </div>
+    </div>
+    <div class="page-body" id="main-content">
+      <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Comment Modal -->
+<div class="modal-overlay" id="comment-modal">
+  <div class="modal">
+    <div class="modal-header"><h3>Add Admin Note</h3><button class="modal-close">×</button></div>
+    <div class="modal-body">
+      <p class="text-muted mb-2" style="font-size:0.85rem;">⚠ Admin notes are private and never visible to the facility.</p>
+      <div class="form-group">
+        <label>Note</label>
+        <textarea id="comment-text" rows="4" placeholder="Internal notes about this facility…"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('comment-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-comment-btn">Save Note</button>
+    </div>
+  </div>
+</div>
+
+<!-- Fall Risk Modal -->
+<div class="modal-overlay" id="fall-risk-modal">
+  <div class="modal">
+    <div class="modal-header"><h3>Log Fall Risk Assessment</h3><button class="modal-close">×</button></div>
+    <div class="modal-body">
+      <p class="text-muted" style="font-size:0.85rem; margin-bottom:12px;">
+        The bi-annual fall risk assessment is performed and stored by the facility. Log the date here as a reminder for yourself.
+      </p>
+      <div class="form-group">
+        <label for="fall-risk-date">Most Recent Assessment Date</label>
+        <input type="date" id="fall-risk-date">
+      </div>
+      <div class="form-group">
+        <label for="fall-risk-notes">Notes (optional)</label>
+        <textarea id="fall-risk-notes" rows="3" placeholder="e.g. Assessment completed, results filed with facility director."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('fall-risk-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-fall-risk-btn">Save</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+const params = new URLSearchParams(window.location.search);
+const facilityId = params.get('id');
+const typeLabels = { senior_daycare: 'Senior Daycare', medical_center: 'Medical Center / Clinic' };
+
+async function loadFacility() {
+  if (!facilityId) {
+    document.getElementById('main-content').innerHTML = '<div class="alert alert-danger">No facility ID specified.</div>';
+    return;
+  }
+
+  const [
+    { data: facility },
+    { data: matches },
+    { data: comments }
+  ] = await Promise.all([
+    sb.from('facilities').select('*').eq('id', facilityId).single(),
+    sb.from('matches').select(`
+      id, created_at, shared_fields, facility_monthly_rate, instructor_monthly_rate,
+      wellness_instructors(id, legal_name, headshot_url)
+    `).eq('facility_id', facilityId).order('created_at', { ascending: false }),
+    sb.from('admin_comments').select('*').eq('entity_type','facility').eq('entity_id', facilityId).order('created_at', { ascending: false })
+  ]);
+
+  if (!facility) {
+    document.getElementById('main-content').innerHTML = '<div class="alert alert-danger">Facility not found.</div>';
+    return;
+  }
+
+  document.getElementById('page-title').textContent = facility.facility_name;
+  document.getElementById('contract-btn').style.display = 'inline-flex';
+  document.getElementById('contract-btn').addEventListener('click', () => {
+    window.location.href = `contracts.html?new=facility&party=${facilityId}`;
+  });
+
+  // Fall risk display
+  const fallRiskReminder = await Settings.get('fall_risk_reminder_months') || '6';
+  let fallRiskStatus = '';
+  if (facility.last_fall_risk_date) {
+    const lastDate = new Date(facility.last_fall_risk_date);
+    const monthsAgo = (Date.now() - lastDate) / (1000 * 60 * 60 * 24 * 30);
+    const monthsLimit = parseInt(fallRiskReminder);
+    const overdue = monthsAgo > monthsLimit;
+    fallRiskStatus = `
+      <div style="margin-top:10px;">
+        <span class="badge badge-${overdue ? 'danger' : 'approved'}" style="font-size:0.8rem;">
+          ${overdue ? '⚠ Assessment overdue' : '✓ Assessment current'}
+        </span>
+        <div style="font-size:0.8rem;color:var(--gray-light);margin-top:4px;">
+          Last assessed: ${formatDate(facility.last_fall_risk_date)}
+          ${overdue ? ` (${Math.floor(monthsAgo)} months ago — prompt facility for update)` : ''}
+        </div>
+        ${facility.fall_risk_notes ? `<div style="font-size:0.8rem;color:var(--gray-mid);margin-top:4px;">${facility.fall_risk_notes}</div>` : ''}
+      </div>`;
+  } else {
+    fallRiskStatus = `<div style="font-size:0.8rem;color:var(--gray-light);margin-top:8px;">No assessment date logged yet.</div>`;
+  }
+
+  // Revenue summary across all matches for this facility
+  const totalFacilityRevenue = (matches || []).reduce((s, m) => s + (parseFloat(m.facility_monthly_rate) || 0), 0);
+  const totalInstructorCost = (matches || []).reduce((s, m) => s + (parseFloat(m.instructor_monthly_rate) || 0), 0);
+  const totalMargin = totalFacilityRevenue - totalInstructorCost;
+
+  document.getElementById('main-content').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:20px;align-items:start;">
+
+      <!-- LEFT COLUMN -->
+      <div>
+        <!-- Info card -->
+        <div class="card">
+          <h3>${facility.facility_name}</h3>
+          <span class="badge badge-${facility.facility_type === 'senior_daycare' ? 'sent' : 'approved'}" style="margin-bottom:12px; display:inline-block;">
+            ${typeLabels[facility.facility_type] || facility.facility_type}
+          </span>
+          <hr style="margin:12px 0;border:none;border-top:1px solid var(--gray-border);">
+          <div style="font-size:0.875rem;display:flex;flex-direction:column;gap:8px;">
+            <div><strong>Director:</strong> ${facility.director_name}</div>
+            <div><strong>Email:</strong> <a href="mailto:${facility.email}">${facility.email}</a></div>
+            <div><strong>Phone:</strong> ${facility.phone || '—'}</div>
+            <div><strong>Address:</strong> ${facility.address || '—'}</div>
+            <div><strong>Received:</strong> ${formatDate(facility.created_at)}</div>
+          </div>
+        </div>
+
+        <!-- Budget (Admin Only) -->
+        <div class="card">
+          <div class="card-header">
+            <h3 style="margin:0;">Budget Range <span class="badge badge-admin">Admin Only</span></h3>
+          </div>
+          <p style="font-size:0.9rem;">${facility.budget_range || '<span class="text-muted">Not provided</span>'}</p>
+        </div>
+
+        <!-- Fall Risk Assessment -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 style="margin:0 0 2px;">Fall Risk Assessment <span class="badge badge-admin">Admin Reminder</span></h3>
+              <p style="font-size:0.78rem;color:var(--gray-light);margin:0;">Bi-annual — stored by facility, not More Life</p>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="openFallRiskModal('${facility.last_fall_risk_date || ''}', ${JSON.stringify(facility.fall_risk_notes || '').replace(/"/g,'&quot;')})">
+              Log Date
+            </button>
+          </div>
+          ${fallRiskStatus}
+        </div>
+
+        <!-- Admin Notes -->
+        <div class="card">
+          <div class="card-header">
+            <h3 style="margin:0;">Admin Notes <span class="badge badge-admin">Private</span></h3>
+            <button class="btn btn-outline btn-sm" onclick="Modal.open('comment-modal')">+ Add</button>
+          </div>
+          <div id="comments-section">
+            ${(comments || []).length === 0
+              ? '<p class="text-muted" style="font-size:0.875rem;">No notes yet.</p>'
+              : comments.map(c => `
+                <div class="comment-box">
+                  <div class="meta">${formatDate(c.created_at)}</div>
+                  <p style="margin:0;white-space:pre-wrap;">${c.comment}</p>
+                </div>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div>
+        <!-- Needs Assessment -->
+        <div class="card">
+          <h2>Needs Assessment</h2>
+          <div style="display:grid;gap:16px;">
+            <div>
+              <strong style="font-size:0.8rem;text-transform:uppercase;color:var(--gray-mid);">Services Desired</strong>
+              <p style="margin-top:4px;">${facility.services_desired || '<span class="text-muted">Not specified</span>'}</p>
+            </div>
+            <div>
+              <strong style="font-size:0.8rem;text-transform:uppercase;color:var(--gray-mid);">Preferred Schedule</strong>
+              <p style="margin-top:4px;">${facility.preferred_schedule || '<span class="text-muted">Not specified</span>'}</p>
+            </div>
+            <div>
+              <strong style="font-size:0.8rem;text-transform:uppercase;color:var(--gray-mid);">Participant Considerations</strong>
+              <p style="margin-top:4px;">${facility.medical_considerations || '<span class="text-muted">None noted</span>'}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Revenue Summary (only if rates set) -->
+        ${totalFacilityRevenue > 0 ? `
+        <div class="card">
+          <div class="card-header">
+            <h2>Revenue Summary <span class="badge badge-admin">Admin Only</span></h2>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;text-align:center;">
+            <div style="padding:12px;background:var(--gray-bg);border-radius:6px;">
+              <div style="font-size:0.75rem;text-transform:uppercase;color:var(--gray-light);margin-bottom:4px;">Facility Revenue</div>
+              <div style="font-size:1.4rem;font-weight:700;color:var(--brand-dark);">$${totalFacilityRevenue.toFixed(2)}</div>
+              <div style="font-size:0.75rem;color:var(--gray-light);">per month</div>
+            </div>
+            <div style="padding:12px;background:var(--gray-bg);border-radius:6px;">
+              <div style="font-size:0.75rem;text-transform:uppercase;color:var(--gray-light);margin-bottom:4px;">Instructor Cost</div>
+              <div style="font-size:1.4rem;font-weight:700;color:var(--gray-mid);">$${totalInstructorCost.toFixed(2)}</div>
+              <div style="font-size:0.75rem;color:var(--gray-light);">per month</div>
+            </div>
+            <div style="padding:12px;background:${totalMargin >= 0 ? '#EAFAF1' : '#FDEDEC'};border-radius:6px;border:1px solid ${totalMargin >= 0 ? 'var(--green)' : 'var(--red)'};">
+              <div style="font-size:0.75rem;text-transform:uppercase;color:var(--gray-light);margin-bottom:4px;">Net Margin</div>
+              <div style="font-size:1.4rem;font-weight:700;color:${totalMargin >= 0 ? 'var(--green)' : 'var(--red)'};">$${totalMargin.toFixed(2)}</div>
+              <div style="font-size:0.75rem;color:var(--gray-light);">per month</div>
+            </div>
+          </div>
+        </div>` : ''}
+
+        <!-- Instructor Matches -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Instructor Matches</h2>
+            <a href="instructors.html" class="btn btn-outline btn-sm">Match an Instructor</a>
+          </div>
+          ${(matches || []).length === 0
+            ? '<div class="empty-state"><p>No instructor matches yet.</p></div>'
+            : `<div class="table-container"><table>
+                <thead>
+                  <tr>
+                    <th>Instructor</th>
+                    <th>Shared Fields</th>
+                    <th class="badge-admin-col">Facility Rate</th>
+                    <th class="badge-admin-col">Instructor Pay</th>
+                    <th class="badge-admin-col">Margin</th>
+                    <th>Matched</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${matches.map(m => {
+                    const fRate = parseFloat(m.facility_monthly_rate) || null;
+                    const iRate = parseFloat(m.instructor_monthly_rate) || null;
+                    const margin = (fRate !== null && iRate !== null) ? fRate - iRate : null;
+                    return `
+                    <tr>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:8px;">
+                          ${m.wellness_instructors?.headshot_url
+                            ? `<img src="${m.wellness_instructors.headshot_url}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;">`
+                            : '<div style="width:32px;height:32px;border-radius:50%;background:var(--gray-bg);display:flex;align-items:center;justify-content:center;">👤</div>'}
+                          <a href="instructor-detail.html?id=${m.wellness_instructors?.id}">${m.wellness_instructors?.legal_name || 'Unknown'}</a>
+                        </div>
+                      </td>
+                      <td style="font-size:0.8rem;color:var(--gray-light);">
+                        ${Object.entries(m.shared_fields || {}).filter(([,v])=>v).map(([k])=>k).join(', ') || '—'}
+                      </td>
+                      <td style="font-size:0.875rem;">${fRate !== null ? '$' + fRate.toFixed(2) : '<span class="text-muted">—</span>'}</td>
+                      <td style="font-size:0.875rem;">${iRate !== null ? '$' + iRate.toFixed(2) : '<span class="text-muted">—</span>'}</td>
+                      <td style="font-size:0.875rem;font-weight:600;color:${margin !== null ? (margin >= 0 ? 'var(--green)' : 'var(--red)') : 'inherit'};">
+                        ${margin !== null ? '$' + margin.toFixed(2) : '<span class="text-muted">—</span>'}
+                      </td>
+                      <td class="text-muted">${formatDate(m.created_at)}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table></div>`}
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('save-comment-btn').addEventListener('click', saveComment);
+  document.getElementById('save-fall-risk-btn').addEventListener('click', saveFallRisk);
+}
+
+function openFallRiskModal(existingDate, existingNotes) {
+  document.getElementById('fall-risk-date').value = existingDate || '';
+  document.getElementById('fall-risk-notes').value = existingNotes || '';
+  Modal.open('fall-risk-modal');
+}
+
+async function saveFallRisk() {
+  const date = document.getElementById('fall-risk-date').value;
+  const notes = document.getElementById('fall-risk-notes').value.trim();
+
+  const { error } = await sb.from('facilities').update({
+    last_fall_risk_date: date || null,
+    fall_risk_notes: notes || null
+  }).eq('id', facilityId);
+
+  if (error) { Toast.error('Failed to save.'); return; }
+  Toast.success('Fall risk assessment date saved.');
+  Modal.close('fall-risk-modal');
+  location.reload();
+}
+
+async function saveComment() {
+  const text = document.getElementById('comment-text').value.trim();
+  if (!text) { Toast.warning('Please enter a note.'); return; }
+  const user = await Auth.getUser();
+  const { error } = await sb.from('admin_comments').insert({
+    entity_type: 'facility', entity_id: facilityId, comment: text, created_by: user.id
+  });
+  if (error) { Toast.error('Failed to save.'); return; }
+  Toast.success('Note saved.');
+  Modal.close('comment-modal');
+  document.getElementById('comment-text').value = '';
+  location.reload();
+}
+
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+  await loadFacility();
+})();
+</script>
+</body>
+</html>

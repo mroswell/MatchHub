@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Matches</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2>Instructor ↔ Facility Matches</h2>
+      <div></div>
+    </div>
+    <div class="page-body">
+
+      <div class="alert alert-info">
+        <strong>Admin Only.</strong> Neither instructors nor facilities can see this list or each other's identities through the platform.
+      </div>
+
+      <!-- Revenue summary stats -->
+      <div class="stats-grid" id="revenue-stats" style="display:none;">
+        <div class="stat-card">
+          <div class="stat-value" id="stat-matches">—</div>
+          <div class="stat-label">Active Matches</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="stat-revenue">—</div>
+          <div class="stat-label">Monthly Revenue (Facilities)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="stat-cost">—</div>
+          <div class="stat-label">Monthly Instructor Payroll</div>
+        </div>
+        <div class="stat-card" id="stat-margin-card">
+          <div class="stat-value" id="stat-margin">—</div>
+          <div class="stat-label">Monthly Net Margin</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>All Matches</h2>
+          <span id="match-count" class="text-muted"></span>
+        </div>
+        <div id="matches-list">
+          <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+
+  const { data: matches } = await sb.from('matches')
+    .select(`
+      id, created_at, shared_fields, facility_monthly_rate, instructor_monthly_rate,
+      wellness_instructors(id, legal_name, headshot_url),
+      facilities(id, facility_name, facility_type)
+    `)
+    .order('created_at', { ascending: false });
+
+  const list = document.getElementById('matches-list');
+  const count = matches?.length || 0;
+  document.getElementById('match-count').textContent = `${count} total`;
+
+  if (!matches || count === 0) {
+    list.innerHTML = `<div class="empty-state">
+      <div class="icon">⇄</div>
+      <h3>No matches yet</h3>
+      <p>Create matches from an instructor's profile page.</p>
+    </div>`;
+    return;
+  }
+
+  // Revenue summary
+  const totalRevenue = matches.reduce((s, m) => s + (parseFloat(m.facility_monthly_rate) || 0), 0);
+  const totalCost = matches.reduce((s, m) => s + (parseFloat(m.instructor_monthly_rate) || 0), 0);
+  const totalMargin = totalRevenue - totalCost;
+  const hasRates = matches.some(m => m.facility_monthly_rate || m.instructor_monthly_rate);
+
+  if (hasRates) {
+    document.getElementById('revenue-stats').style.display = '';
+    document.getElementById('stat-matches').textContent = count;
+    document.getElementById('stat-revenue').textContent = '$' + totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-cost').textContent = '$' + totalCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-margin').textContent = '$' + totalMargin.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-margin').style.color = totalMargin >= 0 ? 'var(--green)' : 'var(--red)';
+  }
+
+  const typeLabels = { senior_daycare: 'Senior Daycare', medical_center: 'Medical Center' };
+
+  list.innerHTML = `
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Wellness Instructor</th>
+            <th>Facility</th>
+            <th>Type</th>
+            <th>Shared Fields</th>
+            <th style="color:var(--brand-dark);">Facility Rate</th>
+            <th style="color:var(--brand-dark);">Instructor Pay</th>
+            <th style="color:var(--green);">Margin</th>
+            <th>Matched On</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${matches.map(m => {
+            const fRate = parseFloat(m.facility_monthly_rate);
+            const iRate = parseFloat(m.instructor_monthly_rate);
+            const hasF = !isNaN(fRate) && m.facility_monthly_rate !== null;
+            const hasI = !isNaN(iRate) && m.instructor_monthly_rate !== null;
+            const margin = (hasF && hasI) ? fRate - iRate : null;
+            return `
+            <tr>
+              <td>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${m.wellness_instructors?.headshot_url
+                    ? `<img src="${m.wellness_instructors.headshot_url}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;">`
+                    : '<div style="width:32px;height:32px;border-radius:50%;background:var(--gray-bg);display:flex;align-items:center;justify-content:center;font-size:0.9rem;">👤</div>'}
+                  <a href="instructor-detail.html?id=${m.wellness_instructors?.id}">${m.wellness_instructors?.legal_name || '—'}</a>
+                </div>
+              </td>
+              <td>
+                <a href="facility-detail.html?id=${m.facilities?.id}">${m.facilities?.facility_name || '—'}</a>
+              </td>
+              <td class="text-muted">${typeLabels[m.facilities?.facility_type] || '—'}</td>
+              <td style="font-size:0.8rem;color:var(--gray-light);">
+                ${Object.entries(m.shared_fields || {}).filter(([,v])=>v).map(([k])=>k).join(', ') || '—'}
+              </td>
+              <td style="font-size:0.875rem;">${hasF ? '$' + fRate.toFixed(2) : '<span class="text-muted">—</span>'}</td>
+              <td style="font-size:0.875rem;">${hasI ? '$' + iRate.toFixed(2) : '<span class="text-muted">—</span>'}</td>
+              <td style="font-size:0.875rem;font-weight:600;color:${margin !== null ? (margin >= 0 ? 'var(--green)' : 'var(--red)') : 'inherit'};">
+                ${margin !== null ? '$' + margin.toFixed(2) : '<span class="text-muted">—</span>'}
+              </td>
+              <td class="text-muted">${formatDate(m.created_at)}</td>
+              <td>
+                <button class="btn btn-danger btn-sm" onclick="deleteMatch('${m.id}')">Remove</button>
+              </td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+        ${hasRates ? `
+        <tfoot>
+          <tr style="background:var(--gray-bg);font-weight:600;font-size:0.875rem;">
+            <td colspan="4" style="padding:10px 12px;color:var(--gray-mid);">Totals (matches with rates set)</td>
+            <td style="padding:10px 12px;">$${totalRevenue.toFixed(2)}</td>
+            <td style="padding:10px 12px;">$${totalCost.toFixed(2)}</td>
+            <td style="padding:10px 12px;color:${totalMargin >= 0 ? 'var(--green)' : 'var(--red)'};">$${totalMargin.toFixed(2)}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>` : ''}
+      </table>
+    </div>
+    ${!hasRates ? `<p class="text-muted" style="font-size:0.8rem;margin-top:12px;">
+      💡 Rate columns will appear once you set facility/instructor rates when creating matches.
+    </p>` : ''}
+  `;
+
+  window.deleteMatch = async function(id) {
+    const confirmed = await Modal.confirm('Remove this match? The facility will no longer have access to the shared profile.');
+    if (!confirmed) return;
+    const { error } = await sb.from('matches').delete().eq('id', id);
+    if (error) { Toast.error('Failed to remove match.'); return; }
+    Toast.success('Match removed.');
+    location.reload();
+  };
+})();
+</script>
+</body>
+</html>

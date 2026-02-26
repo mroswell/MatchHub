@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Dashboard</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+      <h2>Dashboard</h2>
+      <div></div>
+    </div>
+
+    <div class="page-body">
+      <div id="expiry-alert"></div>
+
+      <!-- Stats -->
+      <div class="stats-grid" id="stats-grid">
+        <div class="stat-card">
+          <div class="number" id="stat-pending">—</div>
+          <div class="label">Pending Applications</div>
+        </div>
+        <div class="stat-card green">
+          <div class="number" id="stat-instructors">—</div>
+          <div class="label">Active Instructors</div>
+        </div>
+        <div class="stat-card">
+          <div class="number" id="stat-facilities">—</div>
+          <div class="label">Facilities</div>
+        </div>
+        <div class="stat-card orange">
+          <div class="number" id="stat-expiring">—</div>
+          <div class="label">Expiring Credentials</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+
+        <!-- Pending Applications -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Pending Applications</h2>
+            <a href="instructors.html?filter=pending" class="btn btn-outline btn-sm">View All</a>
+          </div>
+          <div id="pending-list">
+            <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+          </div>
+        </div>
+
+        <!-- Recent Facility Inquiries -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Recent Facility Inquiries</h2>
+            <a href="facilities.html" class="btn btn-outline btn-sm">View All</a>
+          </div>
+          <div id="inquiry-list">
+            <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Expiring Credentials -->
+      <div class="card mt-2">
+        <div class="card-header">
+          <h2>Expiring Credentials (Next 60 Days)</h2>
+        </div>
+        <div id="expiring-list">
+          <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+        </div>
+      </div>
+
+      <!-- Recent Contracts -->
+      <div class="card mt-2">
+        <div class="card-header">
+          <h2>Recent Contracts</h2>
+          <a href="contracts.html" class="btn btn-outline btn-sm">View All</a>
+        </div>
+        <div id="contracts-list">
+          <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+
+  // ── Load stats ──────────────────────────────────────────
+  const [
+    { count: pendingCount },
+    { count: approvedCount },
+    { count: facilityCount },
+    { data: expiringCreds }
+  ] = await Promise.all([
+    sb.from('wellness_instructors').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+    sb.from('wellness_instructors').select('*', { count: 'exact', head: true }).eq('status', 'approved'),
+    sb.from('facilities').select('*', { count: 'exact', head: true }),
+    sb.rpc('get_expiring_credentials', { days_ahead: 60 })
+  ]);
+
+  document.getElementById('stat-pending').textContent = pendingCount || 0;
+  document.getElementById('stat-instructors').textContent = approvedCount || 0;
+  document.getElementById('stat-facilities').textContent = facilityCount || 0;
+  document.getElementById('stat-expiring').textContent = expiringCreds?.length || 0;
+
+  if ((expiringCreds?.length || 0) > 0) {
+    document.getElementById('stat-expiring').closest('.stat-card').classList.add('orange');
+  }
+
+  // ── Pending Applications ─────────────────────────────────
+  const { data: pending } = await sb.from('wellness_instructors')
+    .select('id, legal_name, email, created_at')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  const pendingList = document.getElementById('pending-list');
+  if (!pending || pending.length === 0) {
+    pendingList.innerHTML = '<div class="empty-state"><p>No pending applications</p></div>';
+  } else {
+    pendingList.innerHTML = `
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Applied</th><th></th></tr></thead>
+          <tbody>
+            ${pending.map(i => `
+              <tr>
+                <td><strong>${i.legal_name}</strong></td>
+                <td class="text-muted">${i.email}</td>
+                <td class="text-muted">${formatDate(i.created_at)}</td>
+                <td><a href="instructor-detail.html?id=${i.id}" class="btn btn-outline btn-sm">Review</a></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ── Recent Facility Inquiries ────────────────────────────
+  const { data: inquiries } = await sb.from('facilities')
+    .select('id, facility_name, facility_type, director_name, created_at')
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  const inquiryList = document.getElementById('inquiry-list');
+  if (!inquiries || inquiries.length === 0) {
+    inquiryList.innerHTML = '<div class="empty-state"><p>No facility inquiries yet</p></div>';
+  } else {
+    const typeLabels = { senior_daycare: 'Senior Daycare', medical_center: 'Medical Center' };
+    inquiryList.innerHTML = `
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Facility</th><th>Type</th><th>Received</th><th></th></tr></thead>
+          <tbody>
+            ${inquiries.map(f => `
+              <tr>
+                <td><strong>${f.facility_name}</strong></td>
+                <td class="text-muted">${typeLabels[f.facility_type] || f.facility_type}</td>
+                <td class="text-muted">${formatDate(f.created_at)}</td>
+                <td><a href="facility-detail.html?id=${f.id}" class="btn btn-outline btn-sm">View</a></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ── Expiring Credentials ─────────────────────────────────
+  const expiringList = document.getElementById('expiring-list');
+  if (!expiringCreds || expiringCreds.length === 0) {
+    expiringList.innerHTML = '<div class="empty-state"><p>No credentials expiring in the next 60 days ✓</p></div>';
+  } else {
+    expiringList.innerHTML = `
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Instructor</th><th>Credential</th><th>Type</th><th>Expires</th><th>Days Left</th></tr></thead>
+          <tbody>
+            ${expiringCreds.map(c => `
+              <tr>
+                <td><a href="instructor-detail.html?id=${c.instructor_id}">${c.instructor_name}</a></td>
+                <td>${c.credential_name}</td>
+                <td class="text-muted">${c.credential_type}</td>
+                <td class="text-muted">${formatDate(c.expiry_date)}</td>
+                <td>${credentialBadge(c.expiry_date)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // ── Recent Contracts ─────────────────────────────────────
+  const { data: contracts } = await sb.from('contracts')
+    .select('id, contract_type, party_id, status, created_at, sent_at, signed_at')
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  const contractsList = document.getElementById('contracts-list');
+  if (!contracts || contracts.length === 0) {
+    contractsList.innerHTML = '<div class="empty-state"><p>No contracts yet</p></div>';
+  } else {
+    const statusBadge = s => `<span class="badge badge-${s}">${s}</span>`;
+    contractsList.innerHTML = `
+      <div class="table-container">
+        <table>
+          <thead><tr><th>Type</th><th>Status</th><th>Created</th><th></th></tr></thead>
+          <tbody>
+            ${contracts.map(c => `
+              <tr>
+                <td><strong>${c.contract_type === 'facility' ? 'Facility' : 'Instructor'} Agreement</strong></td>
+                <td>${statusBadge(c.status)}</td>
+                <td class="text-muted">${formatDate(c.created_at)}</td>
+                <td><a href="contracts.html?id=${c.id}" class="btn btn-outline btn-sm">View</a></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+})();
+</script>
+</body>
+</html>

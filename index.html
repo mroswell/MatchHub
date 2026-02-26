@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Sign In</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+  <div class="auth-page">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <h1>More Life</h1>
+        <p>Wellness Coordination Platform</p>
+      </div>
+
+      <div id="auth-error" class="alert alert-danger hidden" role="alert"></div>
+      <div id="auth-success" class="alert alert-success hidden" role="alert"></div>
+
+      <!-- Sign In Form -->
+      <div id="signin-view">
+        <form id="signin-form">
+          <div class="form-group">
+            <label for="signin-email">Email Address</label>
+            <input type="email" id="signin-email" name="email" required autocomplete="email" placeholder="you@example.com">
+          </div>
+          <div class="form-group">
+            <label for="signin-password">Password</label>
+            <input type="password" id="signin-password" name="password" required autocomplete="current-password" placeholder="••••••••">
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg" id="signin-btn">
+            Sign In
+          </button>
+        </form>
+        <p class="text-center mt-2" style="font-size:0.875rem; color: var(--gray-light);">
+          <a href="#" id="show-forgot">Forgot password?</a>
+        </p>
+        <hr style="margin: 20px 0; border: none; border-top: 1px solid var(--gray-border);">
+        <p class="text-center" style="font-size: 0.875rem; color: var(--gray-mid);">
+          Wellness Instructor? <a href="#" id="show-register">Apply to join</a>
+        </p>
+        <p class="text-center" style="font-size: 0.875rem; color: var(--gray-mid);">
+          Facility inquiry? <a href="facility/inquiry.html">Submit inquiry</a>
+        </p>
+      </div>
+
+      <!-- Forgot Password -->
+      <div id="forgot-view" class="hidden">
+        <h2 style="margin-bottom: 16px;">Reset Password</h2>
+        <form id="forgot-form">
+          <div class="form-group">
+            <label for="forgot-email">Email Address</label>
+            <input type="email" id="forgot-email" required placeholder="you@example.com">
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg">Send Reset Link</button>
+        </form>
+        <p class="text-center mt-2"><a href="#" id="show-signin">Back to sign in</a></p>
+      </div>
+
+      <!-- Register (Wellness Instructor) -->
+      <div id="register-view" class="hidden">
+        <h2 style="margin-bottom: 6px;">Create Account</h2>
+        <p class="text-muted mb-2">Create your account to begin your Wellness Instructor application.</p>
+        <form id="register-form">
+          <div class="form-group">
+            <label for="reg-email">Email Address <span class="required">*</span></label>
+            <input type="email" id="reg-email" required placeholder="you@example.com">
+          </div>
+          <div class="form-group">
+            <label for="reg-password">Password <span class="required">*</span></label>
+            <input type="password" id="reg-password" required minlength="8" placeholder="Minimum 8 characters">
+          </div>
+          <div class="form-group">
+            <label for="reg-confirm">Confirm Password <span class="required">*</span></label>
+            <input type="password" id="reg-confirm" required placeholder="Re-enter password">
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg">Create Account & Apply</button>
+        </form>
+        <p class="text-center mt-2"><a href="#" id="show-signin2">Back to sign in</a></p>
+      </div>
+
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/app.js"></script>
+  <script>
+    // Check if already logged in
+    (async () => {
+      const session = await Auth.getSession();
+      if (session) {
+        const role = await Auth.getRole();
+        Auth.redirectByRole(role);
+      }
+    })();
+
+    function showView(id) {
+      ['signin-view','forgot-view','register-view'].forEach(v => {
+        document.getElementById(v).classList.add('hidden');
+      });
+      document.getElementById(id).classList.remove('hidden');
+      document.getElementById('auth-error').classList.add('hidden');
+      document.getElementById('auth-success').classList.add('hidden');
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('auth-error');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function showSuccess(msg) {
+      const el = document.getElementById('auth-success');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    document.getElementById('show-forgot').addEventListener('click', (e) => { e.preventDefault(); showView('forgot-view'); });
+    document.getElementById('show-register').addEventListener('click', (e) => { e.preventDefault(); showView('register-view'); });
+    document.getElementById('show-signin').addEventListener('click', (e) => { e.preventDefault(); showView('signin-view'); });
+    document.getElementById('show-signin2').addEventListener('click', (e) => { e.preventDefault(); showView('signin-view'); });
+
+    // Sign In
+    document.getElementById('signin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('signin-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="loading-spinner"></span> Signing in...';
+
+      const email = document.getElementById('signin-email').value;
+      const password = document.getElementById('signin-password').value;
+
+      const { data, error } = await Auth.signIn(email, password);
+      if (error) {
+        showError(error.message);
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+        return;
+      }
+
+      const role = await Auth.getRole();
+      Auth.redirectByRole(role);
+    });
+
+    // Forgot Password
+    document.getElementById('forgot-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('forgot-email').value;
+      const { error } = await sb.auth.resetPasswordForEmail(email, {
+        redirectTo: `${SITE_URL}/index.html?reset=true`
+      });
+      if (error) { showError(error.message); return; }
+      showSuccess('Password reset email sent. Check your inbox.');
+    });
+
+    // Register
+    document.getElementById('register-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('reg-email').value;
+      const password = document.getElementById('reg-password').value;
+      const confirm = document.getElementById('reg-confirm').value;
+
+      if (password !== confirm) { showError('Passwords do not match.'); return; }
+
+      const { data, error } = await Auth.signUp(email, password);
+      if (error) { showError(error.message); return; }
+
+      // Create profile with instructor role
+      if (data.user) {
+        await sb.from('profiles').insert({ id: data.user.id, role: 'instructor' });
+      }
+
+      showSuccess('Account created! Please check your email to confirm your address, then sign in to complete your application.');
+      showView('signin-view');
+    });
+  </script>
+</body>
+</html>

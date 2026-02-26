@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Contracts</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2>Contracts</h2>
+      <div class="btn-group">
+        <button class="btn btn-outline btn-sm" id="edit-templates-btn">Edit Templates</button>
+        <button class="btn btn-primary btn-sm" id="new-contract-btn">+ New Contract</button>
+      </div>
+    </div>
+    <div class="page-body" id="page-body">
+      <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+    </div>
+  </div>
+</div>
+
+<!-- New Contract Modal -->
+<div class="modal-overlay" id="new-contract-modal">
+  <div class="modal" style="max-width:700px;">
+    <div class="modal-header">
+      <h3 id="modal-title">New Contract</h3>
+      <button class="modal-close">×</button>
+    </div>
+    <div class="modal-body" id="contract-form-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('new-contract-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-draft-btn">Save as Draft</button>
+    </div>
+  </div>
+</div>
+
+<!-- Send via DocuSign Modal -->
+<div class="modal-overlay" id="send-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Send for Signature</h3>
+      <button class="modal-close">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="docusign-banner" class="alert" style="display:none;margin-bottom:16px;"></div>
+      <p class="text-muted" style="font-size:0.875rem; margin-bottom:16px;">
+        Confirm the signer's name and email. They will receive a DocuSign link to sign electronically.
+      </p>
+      <div class="form-group">
+        <label for="signer-name">Signer Name <span class="required">*</span></label>
+        <input type="text" id="signer-name" placeholder="Full legal name">
+      </div>
+      <div class="form-group">
+        <label for="signer-email">Signer Email <span class="required">*</span></label>
+        <input type="email" id="signer-email" placeholder="email@example.com">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('send-modal')">Cancel</button>
+      <button class="btn btn-primary" id="confirm-send-btn">Send via DocuSign</button>
+    </div>
+  </div>
+</div>
+
+<!-- Template Editor Modal -->
+<div class="modal-overlay" id="template-modal">
+  <div class="modal" style="max-width:800px;">
+    <div class="modal-header">
+      <h3>Edit Contract Templates</h3>
+      <button class="modal-close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="facility-template">Facility Agreement</button>
+        <button class="tab-btn" data-tab="instructor-template">Instructor Agreement</button>
+      </div>
+      <div class="tab-panel active" data-tab="facility-template">
+        <p class="text-muted mb-1" style="font-size:0.8rem;">
+          Use <code style="background:var(--gray-bg);padding:1px 4px;border-radius:3px;">{{variable_name}}</code> for dynamic fields.
+          Add <code style="background:var(--gray-bg);padding:1px 4px;border-radius:3px;">/sig1/</code> where the signature should appear and
+          <code style="background:var(--gray-bg);padding:1px 4px;border-radius:3px;">/date1/</code> where the date should appear.
+          Changes apply to future contracts only.
+        </p>
+        <textarea id="facility-template-content" style="width:100%;height:400px;font-family:Georgia,serif;font-size:0.85rem;padding:12px;border:1px solid var(--gray-border);border-radius:6px;"></textarea>
+      </div>
+      <div class="tab-panel" data-tab="instructor-template">
+        <p class="text-muted mb-1" style="font-size:0.8rem;">Use {{variable_name}} for dynamic fields. Add /sig1/ and /date1/ anchor tags.</p>
+        <textarea id="instructor-template-content" style="width:100%;height:400px;font-family:Georgia,serif;font-size:0.85rem;padding:12px;border:1px solid var(--gray-border);border-radius:6px;"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('template-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-templates-btn">Save Templates</button>
+    </div>
+  </div>
+</div>
+
+<!-- Contract Preview Modal -->
+<div class="modal-overlay" id="preview-modal">
+  <div class="modal" style="max-width:800px;">
+    <div class="modal-header">
+      <h3 id="preview-title">Contract Preview</h3>
+      <button class="modal-close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="contract-preview" id="preview-content"></div>
+    </div>
+    <div class="modal-footer" id="preview-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('preview-modal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+let currentContractType = 'facility';
+let pendingSendContractId = null;
+let docusignConfigured = false;
+
+// ── LOAD PAGE ─────────────────────────────────────────────────
+async function loadPage() {
+  const [{ data: contracts }, configured] = await Promise.all([
+    sb.from('contracts').select('*').order('created_at', { ascending: false }),
+    checkDocuSignStatus()
+  ]);
+  docusignConfigured = configured;
+
+  const statusBadge = s => `<span class="badge badge-${s}">${s}</span>`;
+  const typeBadge   = t => `<span class="badge badge-${t === 'facility' ? 'sent' : 'approved'}">${t === 'facility' ? 'Facility' : 'Instructor'}</span>`;
+
+  // DocuSign config notice
+  const dsNotice = !docusignConfigured
+    ? `<div class="alert alert-warning" style="font-size:0.875rem; margin-bottom:16px;">
+        <strong>DocuSign not connected.</strong> Contracts can be saved as drafts and you can manually track signing status.
+        To enable electronic signatures, add your DocuSign credentials in
+        <a href="settings.html">Settings</a> and deploy the <code>docusign</code> Edge Function.
+       </div>`
+    : `<div class="alert alert-success" style="font-size:0.875rem; margin-bottom:16px;">
+        ✓ <strong>DocuSign connected.</strong> Use "Send via DocuSign" to send contracts for electronic signature.
+       </div>`;
+
+  document.getElementById('page-body').innerHTML = `
+    ${dsNotice}
+    <div class="card">
+      <div class="card-header">
+        <h2>All Contracts</h2>
+        <span class="text-muted">${contracts?.length || 0} total</span>
+      </div>
+      ${!contracts || contracts.length === 0
+        ? '<div class="empty-state"><div class="icon">✎</div><h3>No contracts yet</h3><p>Create your first contract using the button above.</p></div>'
+        : `<div class="table-container"><table>
+            <thead>
+              <tr>
+                <th>Type</th><th>Party</th><th>Status</th>
+                <th>Created</th><th>Sent</th><th>Signed</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${contracts.map(c => `
+                <tr>
+                  <td>${typeBadge(c.contract_type)}</td>
+                  <td style="font-size:0.875rem; color:var(--gray-mid);">
+                    ${c.signer_name || '—'}
+                    ${c.docusign_envelope_id
+                      ? `<span class="badge badge-approved" style="font-size:0.7rem; margin-left:4px;" title="DocuSign Envelope ID: ${c.docusign_envelope_id}">DocuSign</span>`
+                      : ''}
+                  </td>
+                  <td>${statusBadge(c.status)}</td>
+                  <td class="text-muted">${formatDate(c.created_at)}</td>
+                  <td class="text-muted">${c.sent_at ? formatDate(c.sent_at) : '—'}</td>
+                  <td class="text-muted">${c.signed_at ? formatDate(c.signed_at) : '—'}</td>
+                  <td>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                      <button class="btn btn-outline btn-sm" onclick="viewContract('${c.id}')">View</button>
+                      ${c.status === 'draft'
+                        ? docusignConfigured
+                          ? `<button class="btn btn-primary btn-sm" onclick="openSendModal('${c.id}', '${escJs(c.signer_name || '')}', '${escJs(c.signer_email || '')}')">Send via DocuSign</button>`
+                          : `<button class="btn btn-outline btn-sm" onclick="manualMarkSent('${c.id}')">Mark Sent</button>`
+                        : ''}
+                      ${c.status === 'sent' && !c.docusign_envelope_id
+                        ? `<button class="btn btn-success btn-sm" onclick="manualMarkSigned('${c.id}')">Mark Signed</button>`
+                        : ''}
+                      ${c.status === 'signed'
+                        ? '<span style="font-size:0.8rem; color:var(--green);">✓ Locked</span>'
+                        : ''}
+                    </div>
+                  </td>
+                </tr>`).join('')}
+            </tbody>
+          </table></div>`
+      }
+    </div>
+  `;
+}
+
+function escJs(str) {
+  return (str || '').replace(/'/g, "\\'").replace(/"/g, '\\"');
+}
+
+// ── DOCUSIGN STATUS CHECK ─────────────────────────────────────
+async function checkDocuSignStatus() {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/docusign?action=status`, {
+      headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return data.configured === true;
+  } catch {
+    return false;
+  }
+}
+
+// ── SEND VIA DOCUSIGN ─────────────────────────────────────────
+function openSendModal(contractId, existingName = '', existingEmail = '') {
+  pendingSendContractId = contractId;
+  document.getElementById('signer-name').value  = existingName;
+  document.getElementById('signer-email').value = existingEmail;
+
+  const banner = document.getElementById('docusign-banner');
+  banner.style.display = 'none';
+
+  document.getElementById('confirm-send-btn').disabled = false;
+  document.getElementById('confirm-send-btn').textContent = 'Send via DocuSign';
+
+  Modal.open('send-modal');
+}
+
+async function sendViaDocuSign() {
+  const name  = document.getElementById('signer-name').value.trim();
+  const email = document.getElementById('signer-email').value.trim();
+
+  if (!name || !email) { Toast.warning('Please fill in both name and email.'); return; }
+
+  const btn = document.getElementById('confirm-send-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="loading-spinner"></span> Sending…';
+
+  const banner = document.getElementById('docusign-banner');
+
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/docusign?action=send`, {
+      method:  'POST',
+      headers: {
+        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+        'Content-Type':  'application/json'
+      },
+      body: JSON.stringify({
+        contractId:  pendingSendContractId,
+        signerName:  name,
+        signerEmail: email
+      })
+    });
+
+    const data = await res.json();
+
+    if (data.success) {
+      Toast.success('Contract sent via DocuSign. The signer will receive an email shortly.');
+      Modal.close('send-modal');
+      loadPage();
+    } else {
+      banner.className = 'alert alert-danger';
+      banner.textContent = 'DocuSign error: ' + (data.error || 'Unknown error. Check your DocuSign credentials in Settings.');
+      banner.style.display = '';
+    }
+  } catch (e) {
+    banner.className = 'alert alert-danger';
+    banner.textContent = 'Network error. Please try again.';
+    banner.style.display = '';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Send via DocuSign';
+  }
+}
+
+// ── MANUAL FALLBACKS (when DocuSign not configured) ───────────
+async function manualMarkSent(contractId) {
+  const confirmed = await Modal.confirm('Mark this contract as sent for signature? (Manual tracking — DocuSign not connected)');
+  if (!confirmed) return;
+  const { error } = await sb.from('contracts').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', contractId);
+  if (error) { Toast.error('Failed to update.'); return; }
+  Toast.success('Contract marked as sent.');
+  loadPage();
+}
+
+async function manualMarkSigned(contractId) {
+  const confirmed = await Modal.confirm('Mark this contract as signed? This will lock it permanently.');
+  if (!confirmed) return;
+  const { error } = await sb.from('contracts').update({ status: 'signed', signed_at: new Date().toISOString() }).eq('id', contractId);
+  if (error) { Toast.error('Failed to update.'); return; }
+
+  const adminEmail = await Settings.get('admin_email');
+  if (adminEmail) {
+    await Email.send('contract_signed', adminEmail, {
+      contract_type: 'Contract',
+      party_name:    'Party',
+      admin_url:     window.location.href
+    });
+  }
+
+  Toast.success('Contract signed and locked.');
+  loadPage();
+}
+
+// ── VIEW CONTRACT ─────────────────────────────────────────────
+async function viewContract(contractId) {
+  const { data } = await sb.from('contracts').select('*').eq('id', contractId).single();
+  if (!data) return;
+
+  const label = data.contract_type === 'facility' ? 'Facility' : 'Instructor';
+  document.getElementById('preview-title').textContent = `${label} Agreement — ${data.status.toUpperCase()}`;
+
+  // Render as preformatted text in a styled container
+  document.getElementById('preview-content').innerHTML = `
+    <pre style="white-space:pre-wrap; font-family:Georgia,serif; font-size:0.9rem; line-height:1.7; padding:8px;">${escHtml(data.content || '')}</pre>`;
+
+  const footer = document.getElementById('preview-footer');
+  footer.innerHTML = `
+    <button class="btn btn-ghost" onclick="Modal.close('preview-modal')">Close</button>
+    <button class="btn btn-outline" onclick="window.print()">Print / PDF</button>
+    ${data.docusign_envelope_id
+      ? `<span style="font-size:0.8rem; color:var(--gray-light); align-self:center;">DocuSign Envelope: ${data.docusign_envelope_id}</span>`
+      : ''}
+    ${data.status === 'draft' && docusignConfigured
+      ? `<button class="btn btn-primary" onclick="Modal.close('preview-modal'); openSendModal('${data.id}', '${escJs(data.signer_name||'')}', '${escJs(data.signer_email||'')}')">Send via DocuSign</button>`
+      : ''}
+  `;
+  Modal.open('preview-modal');
+}
+
+function escHtml(str) {
+  return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── NEW CONTRACT MODAL ────────────────────────────────────────
+async function openNewContractModal(type = 'facility', preselectedPartyId = '') {
+  currentContractType = type;
+  const settings = await Settings.getAll();
+
+  let partyOptions = '';
+  if (currentContractType === 'facility') {
+    const { data } = await sb.from('facilities').select('id, facility_name').order('facility_name');
+    partyOptions = (data || []).map(f =>
+      `<option value="${f.id}" ${f.id === preselectedPartyId ? 'selected' : ''}>${f.facility_name}</option>`
+    ).join('');
+  } else {
+    const { data } = await sb.from('wellness_instructors').select('id, legal_name').eq('status','approved').order('legal_name');
+    partyOptions = (data || []).map(i =>
+      `<option value="${i.id}" ${i.id === preselectedPartyId ? 'selected' : ''}>${i.legal_name}</option>`
+    ).join('');
+  }
+
+  document.getElementById('modal-title').textContent = `New ${currentContractType === 'facility' ? 'Facility' : 'Instructor'} Contract`;
+
+  document.getElementById('contract-form-body').innerHTML = `
+    <div class="form-group">
+      <label>Contract Type</label>
+      <select id="contract-type-select">
+        <option value="facility"    ${currentContractType === 'facility'    ? 'selected' : ''}>Facility Agreement</option>
+        <option value="instructor"  ${currentContractType === 'instructor'  ? 'selected' : ''}>Wellness Instructor Agreement</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>${currentContractType === 'facility' ? 'Facility' : 'Wellness Instructor'} <span class="required">*</span></label>
+      <select id="party-select">
+        <option value="">Select…</option>
+        ${partyOptions}
+      </select>
+    </div>
+    <hr style="margin:16px 0;border:none;border-top:1px solid var(--gray-border);">
+    <h3 style="margin-bottom:12px; font-size:0.9rem;">Fill in Contract Fields</h3>
+    <div id="dynamic-fields">
+      ${currentContractType === 'facility' ? facilityFields(settings) : instructorFields(settings)}
+    </div>
+  `;
+
+  document.getElementById('contract-type-select').addEventListener('change', async (e) => {
+    currentContractType = e.target.value;
+    await openNewContractModal(currentContractType, '');
+  });
+
+  Modal.open('new-contract-modal');
+}
+
+function facilityFields(s) {
+  return `
+    <div class="form-row">
+      <div class="form-group"><label>Monthly Fee</label><input type="text" name="monthly_fee" placeholder="e.g., $400"></div>
+      <div class="form-group"><label>Sessions Per Week</label><input type="number" name="sessions_per_week" min="1" max="7" value="2"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Payment Due Day (of month)</label><input type="number" name="payment_due_day" min="1" max="28" placeholder="1"></div>
+      <div class="form-group"><label>Contract Start Date</label><input type="date" name="contract_start_date"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Duration</label><input type="text" name="contract_duration" placeholder="e.g., 6 months"></div>
+      <div class="form-group"><label>Renewal Period</label><input type="text" name="renewal_period" placeholder="e.g., 3 months"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Termination Notice (days)</label><input type="text" name="termination_notice_days" value="${s.default_notice_days || '30'}"></div>
+      <div class="form-group"><label>Session Cancellation Notice (hours)</label><input type="text" name="notice_period" value="24"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Governing State</label><input type="text" name="governing_state" value="${s.governing_state || 'Florida'}"></div>
+      <div class="form-group"><label>Director Title</label><input type="text" name="director_title" value="Director"></div>
+    </div>`;
+}
+
+function instructorFields(s) {
+  return `
+    <div class="form-row">
+      <div class="form-group"><label>Pay Rate</label><input type="text" name="pay_rate" placeholder="e.g., $75/session or $280/month"></div>
+      <div class="form-group"><label>Pay Schedule</label><input type="text" name="pay_schedule" value="${s.instructor_pay_cycle === 'weekly' ? 'Weekly' : s.instructor_pay_cycle === 'monthly' ? 'Monthly' : 'Biweekly'}"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Contract Start Date</label><input type="date" name="contract_start_date"></div>
+      <div class="form-group"><label>Duration</label><input type="text" name="contract_duration" value="1 year"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Renewal Period</label><input type="text" name="renewal_period" value="1 year"></div>
+      <div class="form-group"><label>Termination Notice (days)</label><input type="text" name="termination_notice_days" value="${s.default_notice_days || '30'}"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Non-Solicitation Period</label><input type="text" name="non_solicitation_period" value="1 year"></div>
+      <div class="form-group"><label>Insurance Minimum</label><input type="text" name="insurance_minimum" value="$1,000,000 per occurrence"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>Governing State</label><input type="text" name="governing_state" value="${s.governing_state || 'Florida'}"></div>
+      <div class="form-group"><label>Liability Language</label><input type="text" name="liability_language" placeholder="Standard liability per certifications held"></div>
+    </div>`;
+}
+
+// ── SAVE DRAFT ────────────────────────────────────────────────
+async function saveDraft() {
+  const partyId = document.getElementById('party-select')?.value;
+  if (!partyId) { Toast.warning('Please select a party.'); return; }
+
+  const fields = {};
+  document.querySelectorAll('#dynamic-fields input, #dynamic-fields select, #dynamic-fields textarea').forEach(el => {
+    if (el.name) fields[el.name] = el.value;
+  });
+
+  const settings = await Settings.getAll();
+  let partyInfo = {};
+
+  if (currentContractType === 'facility') {
+    const { data } = await sb.from('facilities').select('*').eq('id', partyId).single();
+    partyInfo = data || {};
+  } else {
+    const { data } = await sb.from('wellness_instructors')
+      .select('*, instructor_services(service_name), instructor_credentials(name, credential_type, expiry_date)')
+      .eq('id', partyId).single();
+    partyInfo = data || {};
+  }
+
+  const { data: template } = await sb.from('contract_templates').select('content').eq('template_type', currentContractType).single();
+
+  const allVars = {
+    business_name:          settings.business_name          || 'More Life',
+    business_address:       settings.business_address       || '',
+    business_entity_type:   settings.business_entity_type   || '',
+    admin_phone:            settings.admin_phone            || '',
+    signatory_name:         settings.contract_signatory_name || '',
+    signatory_title:        settings.contract_signatory_title || '',
+    credit_refund_policy:   settings.credit_refund_policy   || '',
+    cancellation_policy:    settings.cancellation_policy    || '',
+    // Facility fields
+    facility_name:          partyInfo.facility_name         || '',
+    facility_address:       partyInfo.address               || '',
+    director_name:          partyInfo.director_name         || '',
+    facility_type:          partyInfo.facility_type === 'senior_daycare' ? 'Senior Daycare Center' : partyInfo.facility_type === 'medical_center' ? 'Medical Center / Clinic' : '',
+    // Instructor fields
+    instructor_legal_name:  partyInfo.legal_name            || '',
+    instructor_preferred_name: partyInfo.nickname || partyInfo.legal_name || '',
+    services_authorized:    (partyInfo.instructor_services  || []).map(s => s.service_name).join(', '),
+    teletraining_authorized: partyInfo.teletraining ? 'Yes' : 'No',
+    certifications:         (partyInfo.instructor_credentials || []).filter(c => c.credential_type !== 'insurance').map(c => c.name).join(', '),
+    // Dynamic form fields
+    ...fields
+  };
+
+  let content = template?.content || '';
+  Object.entries(allVars).forEach(([key, val]) => {
+    content = content.replace(new RegExp(`{{${key}}}`, 'g'), val || `[${key}]`);
+  });
+
+  // Determine signer info for pre-population
+  const signerName  = currentContractType === 'facility' ? partyInfo.director_name  : partyInfo.legal_name;
+  const signerEmail = partyInfo.email || '';
+
+  const user = await Auth.getUser();
+  const { data: saved, error } = await sb.from('contracts').insert({
+    contract_type:  currentContractType,
+    party_id:       partyId,
+    content,
+    dynamic_fields: fields,
+    signer_name:    signerName  || null,
+    signer_email:   signerEmail || null,
+    status:         'draft',
+    created_by:     user.id
+  }).select().single();
+
+  if (error) { Toast.error('Failed to save contract.'); return; }
+
+  Toast.success('Contract saved as draft.');
+  Modal.close('new-contract-modal');
+
+  // If DocuSign is configured, offer to send immediately
+  if (docusignConfigured && saved) {
+    const sendNow = await Modal.confirm('Contract saved. Send for signature via DocuSign now?');
+    if (sendNow) {
+      openSendModal(saved.id, signerName || '', signerEmail);
+      return;
+    }
+  }
+
+  loadPage();
+}
+
+// ── TEMPLATE EDITOR ───────────────────────────────────────────
+async function loadTemplates() {
+  const { data } = await sb.from('contract_templates').select('*');
+  const templates = {};
+  (data || []).forEach(t => templates[t.template_type] = t);
+  document.getElementById('facility-template-content').value    = templates.facility?.content    || '';
+  document.getElementById('instructor-template-content').value  = templates.instructor?.content  || '';
+  initTabs();
+  Modal.open('template-modal');
+}
+
+async function saveTemplates() {
+  const facilityContent    = document.getElementById('facility-template-content').value;
+  const instructorContent  = document.getElementById('instructor-template-content').value;
+  const user = await Auth.getUser();
+
+  const [r1, r2] = await Promise.all([
+    sb.from('contract_templates').upsert({ template_type: 'facility',    content: facilityContent,   updated_at: new Date().toISOString(), updated_by: user.id }),
+    sb.from('contract_templates').upsert({ template_type: 'instructor',  content: instructorContent, updated_at: new Date().toISOString(), updated_by: user.id }),
+  ]);
+
+  if (r1.error || r2.error) { Toast.error('Failed to save templates.'); return; }
+  Toast.success('Templates saved. Future contracts will use the updated text.');
+  Modal.close('template-modal');
+}
+
+// ── INIT ──────────────────────────────────────────────────────
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+  await loadPage();
+  initTabs();
+
+  const urlParams  = new URLSearchParams(window.location.search);
+  const newType    = urlParams.get('new');
+  const partyId    = urlParams.get('party');
+
+  document.getElementById('new-contract-btn').addEventListener('click',      () => openNewContractModal('facility', ''));
+  document.getElementById('edit-templates-btn').addEventListener('click',     loadTemplates);
+  document.getElementById('save-draft-btn').addEventListener('click',         saveDraft);
+  document.getElementById('save-templates-btn').addEventListener('click',     saveTemplates);
+  document.getElementById('confirm-send-btn').addEventListener('click',       sendViaDocuSign);
+
+  if (newType && partyId) await openNewContractModal(newType, partyId);
+})();
+</script>
+</body>
+</html>

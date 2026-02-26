@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Wellness Instructors</title>
+  <link rel="stylesheet" href="../css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2>Wellness Instructors</h2>
+      <div></div>
+    </div>
+    <div class="page-body">
+
+      <!-- Filters -->
+      <div class="card">
+        <div class="search-bar">
+          <input type="text" id="search-input" placeholder="Search by name or email..." style="max-width: 300px;">
+          <select id="status-filter">
+            <option value="">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="search-btn">Search</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Instructors</h2>
+          <span id="result-count" class="text-muted"></span>
+        </div>
+        <div id="instructors-list">
+          <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+const statusBadge = s => `<span class="badge badge-${s}">${s.charAt(0).toUpperCase()+s.slice(1)}</span>`;
+
+async function loadInstructors(search = '', status = '') {
+  const list = document.getElementById('instructors-list');
+  list.innerHTML = '<div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>';
+
+  let query = sb.from('wellness_instructors')
+    .select('id, legal_name, nickname, email, phone, status, created_at')
+    .order('created_at', { ascending: false });
+
+  if (status) query = query.eq('status', status);
+  if (search) query = query.or(`legal_name.ilike.%${search}%,email.ilike.%${search}%`);
+
+  const { data, error } = await query;
+
+  document.getElementById('result-count').textContent = `${data?.length || 0} result${data?.length !== 1 ? 's' : ''}`;
+
+  if (error || !data || data.length === 0) {
+    list.innerHTML = '<div class="empty-state"><div class="icon">★</div><h3>No instructors found</h3><p>Try adjusting your filters.</p></div>';
+    return;
+  }
+
+  list.innerHTML = `
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Nickname</th>
+            <th>Email</th>
+            <th>Phone</th>
+            <th>Status</th>
+            <th>Applied</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${data.map(i => `
+            <tr>
+              <td><strong>${i.legal_name}</strong></td>
+              <td class="text-muted">${i.nickname || '—'}</td>
+              <td class="text-muted">${i.email}</td>
+              <td class="text-muted">${i.phone || '—'}</td>
+              <td>${statusBadge(i.status)}</td>
+              <td class="text-muted">${formatDate(i.created_at)}</td>
+              <td>
+                <a href="instructor-detail.html?id=${i.id}" class="btn btn-outline btn-sm">View</a>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+
+  // Check for filter param from URL
+  const params = new URLSearchParams(window.location.search);
+  const filterParam = params.get('filter') || '';
+  if (filterParam) document.getElementById('status-filter').value = filterParam;
+
+  await loadInstructors('', filterParam);
+
+  document.getElementById('search-btn').addEventListener('click', () => {
+    loadInstructors(
+      document.getElementById('search-input').value,
+      document.getElementById('status-filter').value
+    );
+  });
+
+  document.getElementById('search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('search-btn').click();
+  });
+
+  document.getElementById('status-filter').addEventListener('change', () => {
+    document.getElementById('search-btn').click();
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>More Life — Instructor Detail</title>
+  <link rel="stylesheet" href="../css/main.css">
+  <style>
+    .checklist-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--gray-bg);
+      font-size: 0.875rem;
+    }
+    .checklist-item:last-child { border-bottom: none; }
+    .checklist-item input[type="checkbox"] {
+      width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; cursor: pointer; accent-color: var(--green);
+    }
+    .checklist-item.checked label { color: var(--gray-light); text-decoration: line-through; }
+    .checklist-item label { cursor: pointer; flex: 1; }
+    .checklist-meta { font-size: 0.75rem; color: var(--gray-light); margin-top: 2px; }
+    .compliance-progress {
+      display: flex; gap: 6px; margin-bottom: 12px;
+    }
+    .compliance-pip {
+      height: 6px; flex: 1; border-radius: 3px; background: var(--gray-border); transition: background 0.2s;
+    }
+    .compliance-pip.done { background: var(--green); }
+  </style>
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-container"></div>
+  <div class="main-content">
+    <div class="top-bar">
+      <button class="hamburger"><span></span><span></span><span></span></button>
+      <h2 id="page-title">Instructor Detail</h2>
+      <div class="btn-group" id="action-btns"></div>
+    </div>
+    <div class="page-body">
+      <div id="main-content">
+        <div class="page-loading"><span class="loading-spinner dark"></span> Loading...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Comment Modal -->
+<div class="modal-overlay" id="comment-modal">
+  <div class="modal">
+    <div class="modal-header"><h3>Add Admin Comment</h3><button class="modal-close">×</button></div>
+    <div class="modal-body">
+      <p class="text-muted mb-2" style="font-size:0.85rem;">⚠ Admin comments are private and never visible to the instructor.</p>
+      <div class="form-group">
+        <label>Comment</label>
+        <textarea id="comment-text" rows="4" placeholder="Internal notes, vetting observations, phone call notes…"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="Modal.close('comment-modal')">Cancel</button>
+      <button class="btn btn-primary" id="save-comment-btn">Save Comment</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../js/config.js"></script>
+<script src="../js/app.js"></script>
+<script src="../js/sidebar.js"></script>
+<script>
+const params = new URLSearchParams(window.location.search);
+const instructorId = params.get('id');
+let instructorData = null;
+let complianceData = [];
+
+const COMPLIANCE_LABELS = {
+  insurance_on_file:             'Certificate of insurance received and on file',
+  certificate_holder_confirmed:  'Facility added as Additional Insured / Certificate Holder — confirmed',
+  certifications_verified:       'Certifications verified (names, bodies, expiry dates)',
+  social_media_reviewed:         'Social media / background review completed',
+  contract_signed:               'Contract signed',
+  ach_collected:                 'Banking info (ACH) collected for payments',
+};
+
+const statusBadge = s => `<span class="badge badge-${s}">${s.charAt(0).toUpperCase()+s.slice(1)}</span>`;
+const dayOrder = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+async function loadInstructor() {
+  if (!instructorId) {
+    document.getElementById('main-content').innerHTML = '<div class="alert alert-danger">No instructor ID specified.</div>';
+    return;
+  }
+
+  const [
+    { data: instructor },
+    { data: services },
+    { data: socialMedia },
+    { data: credentials },
+    { data: availability },
+    { data: comments },
+    { data: compliance }
+  ] = await Promise.all([
+    sb.from('wellness_instructors').select('*').eq('id', instructorId).single(),
+    sb.from('instructor_services').select('*').eq('instructor_id', instructorId),
+    sb.from('instructor_social_media').select('*').eq('instructor_id', instructorId),
+    sb.from('instructor_credentials').select('*').eq('instructor_id', instructorId),
+    sb.from('instructor_availability').select('*').eq('instructor_id', instructorId),
+    sb.from('admin_comments').select('*').eq('entity_type','instructor').eq('entity_id', instructorId).order('created_at', { ascending: false }),
+    sb.from('instructor_compliance').select('*').eq('instructor_id', instructorId)
+  ]);
+
+  if (!instructor) {
+    document.getElementById('main-content').innerHTML = '<div class="alert alert-danger">Instructor not found.</div>';
+    return;
+  }
+
+  instructorData = instructor;
+  complianceData = compliance || [];
+  document.getElementById('page-title').textContent = instructor.legal_name;
+
+  const actionBtns = document.getElementById('action-btns');
+  if (instructor.status === 'pending') {
+    actionBtns.innerHTML = `
+      <button class="btn btn-success btn-sm" id="approve-btn">✓ Approve</button>
+      <button class="btn btn-danger btn-sm" id="reject-btn">✗ Reject</button>`;
+  } else if (instructor.status === 'approved') {
+    actionBtns.innerHTML = `
+      <a href="contracts.html?new=instructor&party=${instructorId}" class="btn btn-primary btn-sm">Create Contract</a>
+      <button class="btn btn-ghost btn-sm" id="reject-btn">Suspend</button>`;
+  }
+
+  const socialPlatforms = { instagram: '📷', facebook: '👤', youtube: '▶', tiktok: '♪', linkedin: '💼' };
+  const availByDay = {};
+  (availability || []).forEach(a => {
+    if (!availByDay[a.day_of_week]) availByDay[a.day_of_week] = [];
+    availByDay[a.day_of_week].push(`${a.start_time} – ${a.end_time}`);
+  });
+
+  // Compliance progress
+  const totalItems = Object.keys(COMPLIANCE_LABELS).length;
+  const checkedCount = complianceData.filter(c => c.checked).length;
+  const compliancePips = Object.keys(COMPLIANCE_LABELS).map((key, i) => {
+    const item = complianceData.find(c => c.item_key === key);
+    return `<div class="compliance-pip${item?.checked ? ' done' : ''}"></div>`;
+  }).join('');
+
+  const complianceRows = Object.entries(COMPLIANCE_LABELS).map(([key, label]) => {
+    const item = complianceData.find(c => c.item_key === key);
+    const isChecked = item?.checked || false;
+    const checkedAt = item?.checked_at ? `✓ ${formatDate(item.checked_at)}` : '';
+    return `
+      <div class="checklist-item${isChecked ? ' checked' : ''}" id="ci-${key}">
+        <input type="checkbox" id="chk-${key}" ${isChecked ? 'checked' : ''} onchange="toggleCompliance('${key}', this.checked)">
+        <div>
+          <label for="chk-${key}">${label}</label>
+          ${checkedAt ? `<div class="checklist-meta">${checkedAt}</div>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  document.getElementById('main-content').innerHTML = `
+    <div style="display:grid; grid-template-columns:1fr 2fr; gap:20px; align-items:start;">
+
+      <!-- LEFT COLUMN -->
+      <div>
+        <!-- Profile card -->
+        <div class="card">
+          ${instructor.headshot_url
+            ? `<img src="${instructor.headshot_url}" class="headshot-preview" style="margin:0 auto 12px;" alt="${instructor.legal_name}">`
+            : `<div class="headshot-placeholder" style="margin:0 auto 12px;">👤</div>`}
+          <h3 class="text-center">${instructor.legal_name}</h3>
+          ${instructor.nickname ? `<p class="text-center text-muted" style="margin:0;">"${instructor.nickname}"</p>` : ''}
+          <p class="text-center mt-1">${statusBadge(instructor.status)}</p>
+          <hr style="margin:12px 0;border:none;border-top:1px solid var(--gray-border);">
+          <div style="font-size:0.875rem;display:flex;flex-direction:column;gap:6px;">
+            <div><strong>Email:</strong> <a href="mailto:${instructor.email}">${instructor.email}</a></div>
+            <div><strong>Phone:</strong> ${instructor.phone || '—'}</div>
+            <div><strong>Business:</strong> ${instructor.business_name || '—'}</div>
+            <div><strong>Address:</strong> ${instructor.address || '—'}</div>
+            <div><strong>Experience:</strong> ${instructor.years_experience ? instructor.years_experience + ' years' : '—'}</div>
+            <div><strong>Drive limit:</strong> ${instructor.drive_minutes ? instructor.drive_minutes + ' min' : '—'}</div>
+            <div><strong>Teletraining:</strong> ${instructor.teletraining ? '✓ Yes' : 'No'}</div>
+          </div>
+        </div>
+
+        <!-- Compliance Checklist -->
+        <div class="card" id="compliance-card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0 0 2px;">Compliance Checklist <span class="badge badge-admin">Admin Only</span></h3>
+              <span style="font-size:0.8rem;color:${checkedCount === totalItems ? 'var(--green)' : 'var(--gray-light)'};">
+                ${checkedCount} / ${totalItems} complete
+              </span>
+            </div>
+          </div>
+          <div class="compliance-progress">${compliancePips}</div>
+          <div id="compliance-list">${complianceRows}</div>
+        </div>
+
+        <!-- Social Media (Admin Only) -->
+        ${(socialMedia || []).length > 0 ? `
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <h3 style="margin:0;">Social Media <span class="badge badge-admin">Admin Only</span></h3>
+          </div>
+          ${socialMedia.map(s => `
+            <div style="margin-bottom:8px;font-size:0.875rem;">
+              <strong>${socialPlatforms[s.platform?.toLowerCase()] || '🔗'} ${s.platform}:</strong>
+              <a href="${s.url}" target="_blank" rel="noopener">${s.url}</a>
+            </div>`).join('')}
+        </div>` : ''}
+
+        <!-- Admin Comments -->
+        <div class="card">
+          <div class="card-header">
+            <h3 style="margin:0;">Admin Notes <span class="badge badge-admin">Private</span></h3>
+            <button class="btn btn-outline btn-sm" onclick="Modal.open('comment-modal')">+ Add</button>
+          </div>
+          <div id="comments-section">
+            ${(comments || []).length === 0
+              ? '<p class="text-muted" style="font-size:0.875rem;">No comments yet.</p>'
+              : comments.map(c => `
+                <div class="comment-box">
+                  <div class="meta">${formatDate(c.created_at)}</div>
+                  <p style="margin:0;white-space:pre-wrap;">${c.comment}</p>
+                </div>`).join('')}
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div>
+        <!-- Profile tabs -->
+        <div class="card">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="profile">Profile</button>
+            <button class="tab-btn" data-tab="credentials">Credentials</button>
+            <button class="tab-btn" data-tab="availability">Availability</button>
+            <button class="tab-btn" data-tab="area">Service Area</button>
+          </div>
+
+          <!-- Profile Tab -->
+          <div class="tab-panel active" data-tab="profile">
+            <h3>Bio</h3>
+            <p style="white-space:pre-wrap;font-size:0.9rem;">${instructor.bio || '<span class="text-muted">No bio provided.</span>'}</p>
+            <hr style="margin:16px 0;border:none;border-top:1px solid var(--gray-border);">
+            <h3>Services Offered</h3>
+            ${(services || []).length === 0
+              ? '<p class="text-muted">No services listed.</p>'
+              : `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                  ${services.map(s => `<span class="badge badge-approved">${s.service_name}</span>`).join('')}
+                </div>`}
+            <hr style="margin:16px 0;border:none;border-top:1px solid var(--gray-border);">
+            <h3>Space Requirements</h3>
+            <p style="font-size:0.9rem;">${instructor.space_requirements || '<span class="text-muted">None specified.</span>'}</p>
+          </div>
+
+          <!-- Credentials Tab -->
+          <div class="tab-panel" data-tab="credentials">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h3 style="margin:0;">Credentials</h3>
+              <button class="btn btn-outline btn-sm" onclick="openAddCredentialModal()">+ Add</button>
+            </div>
+            ${(credentials || []).length === 0
+              ? '<p class="text-muted">No credentials on file.</p>'
+              : `<div class="table-container"><table>
+                  <thead><tr><th>Type</th><th>Name</th><th>Issuing Body</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    ${credentials.map(c => `
+                      <tr>
+                        <td><span class="badge badge-${c.credential_type === 'insurance' ? 'sent' : 'approved'}">${c.credential_type}</span></td>
+                        <td><strong>${c.name}</strong></td>
+                        <td class="text-muted">${c.issuing_body || c.number || '—'}</td>
+                        <td>${formatDate(c.expiry_date)}</td>
+                        <td>${credentialBadge(c.expiry_date)}</td>
+                        <td>${c.file_url
+                          ? `<button class="btn btn-outline btn-sm" onclick="downloadPrivateFile('${c.file_url}')">View File</button>`
+                          : '<span class="text-muted" style="font-size:0.8rem;">No file</span>'}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table></div>`}
+            <div class="alert alert-warning mt-2" style="font-size:0.8rem;">
+              🔒 Credential files are private and only accessible to Admin.
+            </div>
+          </div>
+
+          <!-- Availability Tab -->
+          <div class="tab-panel" data-tab="availability">
+            <h3 style="margin-bottom:12px;">Weekly Availability</h3>
+            ${dayOrder.filter(d => availByDay[d]).length === 0
+              ? '<p class="text-muted">No availability set yet.</p>'
+              : `<div style="display:flex;flex-direction:column;gap:8px;">
+                  ${dayOrder.filter(d => availByDay[d]).map(d => `
+                    <div style="display:flex;align-items:center;gap:12px;padding:8px 12px;background:var(--gray-bg);border-radius:6px;">
+                      <strong style="width:100px;font-size:0.875rem;">${d}</strong>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        ${availByDay[d].map(t => `<span class="availability-slot">${t}</span>`).join('')}
+                      </div>
+                    </div>`).join('')}
+                </div>`}
+          </div>
+
+          <!-- Service Area Tab -->
+          <div class="tab-panel" data-tab="area">
+            <h3 style="margin-bottom:8px;">Service Area</h3>
+            ${instructor.service_area_lat
+              ? `<div id="area-map" style="height:300px;border-radius:8px;border:1px solid var(--gray-border);margin-bottom:8px;"></div>`
+              : '<p class="text-muted">No map area defined.</p>'}
+            <p><strong>Drive limit:</strong> ${instructor.drive_minutes ? instructor.drive_minutes + ' minutes' : 'Not specified'}</p>
+          </div>
+        </div>
+
+        <!-- Share Profile / Create Match (approved only) -->
+        ${instructor.status === 'approved' ? `
+        <div class="card">
+          <div class="card-header"><h2>Match with a Facility</h2></div>
+          <p class="text-muted" style="font-size:0.875rem;margin-bottom:16px;">
+            Select what to include in the curated profile, enter the negotiated rates for this placement, then choose a facility.
+          </p>
+
+          <h3 style="font-size:0.875rem;text-transform:uppercase;color:var(--gray-mid);letter-spacing:0.05em;margin-bottom:8px;">Include in shared profile</h3>
+          <div class="checkbox-group" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));margin-bottom:20px;">
+            <label class="checkbox-item"><input type="checkbox" id="share-name" checked> Name</label>
+            <label class="checkbox-item"><input type="checkbox" id="share-headshot" checked> Headshot</label>
+            <label class="checkbox-item"><input type="checkbox" id="share-services" checked> Services / Classes</label>
+            <label class="checkbox-item"><input type="checkbox" id="share-bio"> Bio</label>
+            <label class="checkbox-item"><input type="checkbox" id="share-teletraining"> Teletraining</label>
+            <label class="checkbox-item"><input type="checkbox" id="share-certifications"> Certifications</label>
+          </div>
+
+          <h3 style="font-size:0.875rem;text-transform:uppercase;color:var(--gray-mid);letter-spacing:0.05em;margin-bottom:8px;">
+            Negotiated Rates <span class="badge badge-admin">Admin Only — Never Shared</span>
+          </h3>
+          <div class="form-row" style="margin-bottom:16px;">
+            <div class="form-group">
+              <label for="match-facility-rate">Facility Monthly Rate ($)</label>
+              <input type="number" id="match-facility-rate" min="0" step="0.01" placeholder="e.g. 400.00">
+              <div class="hint">What the facility pays More Life per month</div>
+            </div>
+            <div class="form-group">
+              <label for="match-instructor-rate">Instructor Monthly Pay ($)</label>
+              <input type="number" id="match-instructor-rate" min="0" step="0.01" placeholder="e.g. 280.00">
+              <div class="hint">What More Life pays the instructor per month</div>
+            </div>
+          </div>
+          <div id="margin-preview" style="display:none; padding:10px 14px; background:var(--gray-bg); border-radius:6px; font-size:0.875rem; margin-bottom:16px;">
+            <strong>Estimated Monthly Margin:</strong> <span id="margin-amount" style="color:var(--green);font-weight:700;"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="match-facility-select">Facility</label>
+            <select id="match-facility-select">
+              <option value="">Select a facility…</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="create-match-btn">Create Match &amp; Share Profile</button>
+        </div>` : ''}
+
+      </div>
+    </div>
+  `;
+
+  initTabs();
+
+  if (instructor.status === 'approved') {
+    loadFacilitiesForMatch();
+    setupMarginPreview();
+  }
+
+  if (instructor.service_area_lat && document.getElementById('area-map')) {
+    initAreaMap(instructor.service_area_lat, instructor.service_area_lng, instructor.service_area_radius_km);
+  }
+
+  document.getElementById('approve-btn')?.addEventListener('click', approveInstructor);
+  document.getElementById('reject-btn')?.addEventListener('click', rejectInstructor);
+  document.getElementById('save-comment-btn').addEventListener('click', saveComment);
+  document.getElementById('create-match-btn')?.addEventListener('click', createMatch);
+}
+
+// ── COMPLIANCE CHECKLIST ─────────────────────────────────────
+async function toggleCompliance(itemKey, isChecked) {
+  const user = await Auth.getUser();
+  const existing = complianceData.find(c => c.item_key === itemKey);
+
+  if (existing) {
+    await sb.from('instructor_compliance').update({
+      checked: isChecked,
+      checked_at: isChecked ? new Date().toISOString() : null,
+      checked_by: isChecked ? user.id : null
+    }).eq('id', existing.id);
+  } else {
+    await sb.from('instructor_compliance').insert({
+      instructor_id: instructorId,
+      item_key: itemKey,
+      checked: isChecked,
+      checked_at: isChecked ? new Date().toISOString() : null,
+      checked_by: isChecked ? user.id : null
+    });
+  }
+
+  // Update local state
+  if (existing) {
+    existing.checked = isChecked;
+    existing.checked_at = isChecked ? new Date().toISOString() : null;
+  } else {
+    complianceData.push({ item_key: itemKey, checked: isChecked, checked_at: isChecked ? new Date().toISOString() : null });
+  }
+
+  // Update row styling
+  const row = document.getElementById(`ci-${itemKey}`);
+  if (row) {
+    row.classList.toggle('checked', isChecked);
+    const meta = row.querySelector('.checklist-meta');
+    if (isChecked) {
+      if (!meta) {
+        const label = row.querySelector('label');
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'checklist-meta';
+        metaDiv.textContent = `✓ ${formatDate(new Date().toISOString())}`;
+        label.after(metaDiv);
+      }
+    } else if (meta) {
+      meta.remove();
+    }
+  }
+
+  // Update progress pips
+  const checkedCount = complianceData.filter(c => c.checked).length;
+  const total = Object.keys(COMPLIANCE_LABELS).length;
+  const pips = document.querySelectorAll('.compliance-pip');
+  let checkedIdx = 0;
+  pips.forEach(pip => {
+    pip.classList.toggle('done', checkedIdx < checkedCount);
+    checkedIdx++;
+  });
+
+  const countEl = document.querySelector('#compliance-card .card-header span');
+  if (countEl) {
+    countEl.textContent = `${checkedCount} / ${total} complete`;
+    countEl.style.color = checkedCount === total ? 'var(--green)' : 'var(--gray-light)';
+  }
+}
+
+// ── MARGIN PREVIEW ───────────────────────────────────────────
+function setupMarginPreview() {
+  const facilityInput = document.getElementById('match-facility-rate');
+  const instructorInput = document.getElementById('match-instructor-rate');
+  const preview = document.getElementById('margin-preview');
+  const amountEl = document.getElementById('margin-amount');
+
+  function update() {
+    const f = parseFloat(facilityInput.value) || 0;
+    const i = parseFloat(instructorInput.value) || 0;
+    if (f > 0 || i > 0) {
+      const margin = f - i;
+      amountEl.textContent = `$${margin.toFixed(2)}/month`;
+      amountEl.style.color = margin >= 0 ? 'var(--green)' : 'var(--red)';
+      preview.style.display = '';
+    } else {
+      preview.style.display = 'none';
+    }
+  }
+
+  facilityInput?.addEventListener('input', update);
+  instructorInput?.addEventListener('input', update);
+}
+
+// ── FACILITIES DROPDOWN ───────────────────────────────────────
+async function loadFacilitiesForMatch() {
+  const { data } = await sb.from('facilities').select('id, facility_name').eq('status','active').order('facility_name');
+  const select = document.getElementById('match-facility-select');
+  if (!select) return;
+  (data || []).forEach(f => {
+    const opt = document.createElement('option');
+    opt.value = f.id;
+    opt.textContent = f.facility_name;
+    select.appendChild(opt);
+  });
+}
+
+// ── APPROVE / REJECT ─────────────────────────────────────────
+async function approveInstructor() {
+  const confirmed = await Modal.confirm(`Approve ${instructorData.legal_name}? They will be sent a confirmation email.`);
+  if (!confirmed) return;
+
+  const { error } = await sb.from('wellness_instructors').update({ status: 'approved' }).eq('id', instructorId);
+  if (error) { Toast.error('Failed to approve.'); return; }
+
+  // Seed compliance checklist rows for this newly approved instructor
+  const items = Object.keys(COMPLIANCE_LABELS);
+  await sb.from('instructor_compliance').upsert(
+    items.map(key => ({ instructor_id: instructorId, item_key: key, checked: false })),
+    { onConflict: 'instructor_id,item_key' }
+  );
+
+  const adminPhone = await Settings.get('admin_phone');
+  await Email.send('application_approved', instructorData.email, {
+    name: instructorData.nickname || instructorData.legal_name,
+    portal_url: `${SITE_URL}/instructor/portal.html`,
+    admin_phone: adminPhone
+  });
+
+  Toast.success('Instructor approved and notified.');
+  setTimeout(() => location.reload(), 1200);
+}
+
+async function rejectInstructor() {
+  const confirmed = await Modal.confirm('Reject this application? The instructor will be notified.');
+  if (!confirmed) return;
+
+  const { error } = await sb.from('wellness_instructors').update({ status: 'rejected' }).eq('id', instructorId);
+  if (error) { Toast.error('Failed to update status.'); return; }
+
+  const adminPhone = await Settings.get('admin_phone');
+  await Email.send('application_rejected', instructorData.email, {
+    name: instructorData.nickname || instructorData.legal_name,
+    admin_phone: adminPhone
+  });
+
+  Toast.success('Application rejected.');
+  setTimeout(() => location.reload(), 1200);
+}
+
+// ── COMMENT ──────────────────────────────────────────────────
+async function saveComment() {
+  const text = document.getElementById('comment-text').value.trim();
+  if (!text) { Toast.warning('Please enter a comment.'); return; }
+
+  const user = await Auth.getUser();
+  const { error } = await sb.from('admin_comments').insert({
+    entity_type: 'instructor', entity_id: instructorId, comment: text, created_by: user.id
+  });
+  if (error) { Toast.error('Failed to save comment.'); return; }
+
+  Toast.success('Comment saved.');
+  Modal.close('comment-modal');
+  document.getElementById('comment-text').value = '';
+  location.reload();
+}
+
+// ── CREATE MATCH ─────────────────────────────────────────────
+async function createMatch() {
+  const facilityId = document.getElementById('match-facility-select').value;
+  if (!facilityId) { Toast.warning('Please select a facility.'); return; }
+
+  const facilityRate = parseFloat(document.getElementById('match-facility-rate').value) || null;
+  const instructorRate = parseFloat(document.getElementById('match-instructor-rate').value) || null;
+
+  const sharedFields = {
+    name:           document.getElementById('share-name')?.checked,
+    headshot:       document.getElementById('share-headshot')?.checked,
+    services:       document.getElementById('share-services')?.checked,
+    bio:            document.getElementById('share-bio')?.checked,
+    teletraining:   document.getElementById('share-teletraining')?.checked,
+    certifications: document.getElementById('share-certifications')?.checked,
+  };
+
+  const user = await Auth.getUser();
+  const { error } = await sb.from('matches').insert({
+    instructor_id: instructorId,
+    facility_id: facilityId,
+    shared_fields: sharedFields,
+    facility_monthly_rate: facilityRate,
+    instructor_monthly_rate: instructorRate,
+    created_by: user.id
+  });
+
+  if (error) { Toast.error('Failed to create match: ' + error.message); return; }
+  Toast.success('Match created. Facility can now see the shared profile.');
+}
+
+// ── FILE DOWNLOAD ─────────────────────────────────────────────
+async function downloadPrivateFile(filePath) {
+  const { data, error } = await sb.storage.from('private-docs').createSignedUrl(filePath, 60);
+  if (error || !data?.signedUrl) { Toast.error('Could not access file.'); return; }
+  window.open(data.signedUrl, '_blank');
+}
+
+// ── MAP ───────────────────────────────────────────────────────
+function initAreaMap(lat, lng, radiusKm) {
+  if (typeof L === 'undefined') return;
+  const map = L.map('area-map').setView([lat, lng], 10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map);
+  if (radiusKm) L.circle([lat, lng], { radius: radiusKm * 1000, color: '#1A5276', fillOpacity: 0.1 }).addTo(map);
+  L.marker([lat, lng]).addTo(map);
+}
+
+(async () => {
+  await Auth.requireAuth(['admin']);
+  await Sidebar.render('admin');
+  await loadInstructor();
+})();
+</script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</body>
+</html>
